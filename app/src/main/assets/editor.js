@@ -12,14 +12,14 @@ async function startEdit(tool="hl"){
   try{await mayEdit(R.pdf)}catch(e){toast(e.nice||"No se puede editar",4000);return}
   sayStop();$("#find").classList.remove("open");getSelection().removeAllRanges();
   E={items:[],hist:[],fut:[],sel:null,dirty:false,tool,pen:PENC[0],penw:2,hl:HLC[0],hlw:16,tc:"#111111",ts:14};
-  document.body.classList.remove("calm");document.body.classList.add("editing");
+  document.body.classList.remove("calm");document.body.classList.add("editing");bars();
   for(let i=1;i<P.length;i++)if(P[i].cv)overlay(P[i]);
   setTool(tool);
 }
 async function leaveEdit(force){
   if(!E)return true;
   if(!force&&E.dirty&&!(await ask("¿Salir sin guardar?","Se perderán los cambios que hiciste en este PDF.","Salir sin guardar","bad")))return false;
-  E=null;cur=null;document.body.classList.remove("editing","draws");P.forEach(p=>{if(p&&p.ov){p.ov.remove();p.hl.remove();p.ov=p.hl=null}});return true;
+  E=null;cur=null;document.body.classList.remove("editing","draws");bars();P.forEach(p=>{if(p&&p.ov){p.ov.remove();p.hl.remove();p.ov=p.hl=null}});return true;
 }
 function setTool(t){
   if(t==="sign"){signSheet();return}

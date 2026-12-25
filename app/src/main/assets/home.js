@@ -35,14 +35,16 @@ async function hueOf(d){
 function setHue([a,k]){const s=document.documentElement.style;s.setProperty("--h",a);s.setProperty("--k",k);bars()}
 /* El fondo cambia con un fundido (solo opacidad) */
 function wash(v){
-  const w=$("#wash");if(w.dataset.h===String(v))return;w.dataset.h=v;setHue(v);
+  const w=$("#wash");setHue(v);if(w.dataset.h===String(v))return;w.dataset.h=v;
   const i=h("i",{style:`--h:${v[0]};--k:${v[1]}`});w.append(i);setTimeout(()=>{while(w.childElementCount>1&&w.lastChild!==w.firstChild&&w.firstChild!==i)w.firstChild.remove()},420);
 }
+/* El lector toma los colores del documento abierto */
+async function paintDoc(d){const v=d.thumb?await hueOf(d):PAIRS[0];if(R&&shelf[R.id]===d)setHue(v)}
 /* La portada crece hasta ocupar el lugar de la hoja mientras el documento se abre */
 async function openFrom(el,id,d){
   const img=el.querySelector(".paper img");let f=null;
   if(img&&!matchMedia("(prefers-reduced-motion:reduce)").matches){
-    const a=img.getBoundingClientRect(),w=innerWidth-16,c=h("img",{src:d.thumb,alt:""}),k=a.width/w;c.style.cssText=`left:8px;top:65px;width:${w}px;transform:translate(${a.left-8}px,${a.top-65}px) scale(${k})`;
+    const a=img.getBoundingClientRect(),w=innerWidth-16,c=h("img",{src:d.thumb,alt:""}),k=a.width/w;c.style.cssText=`left:8px;top:70px;width:${w}px;transform:translate(${a.left-8}px,${a.top-70}px) scale(${k})`;
     f=h("div",{class:"fly","aria-hidden":"true"},c);document.body.append(f);c.getBoundingClientRect();f.classList.add("zoom");c.style.transform="none";
   }
   const t=new Promise(r=>setTimeout(r,f?300:0));
