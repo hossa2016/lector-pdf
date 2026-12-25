@@ -130,7 +130,7 @@ async function openData(get,fname,fsize){
   try{
     const buf=await get();if(f.size<0||f.size==null)f.size=buf.byteLength;
     doc&&doc.destroy();
-    doc=await lib.getDocument({data:buf}).promise;
+    doc=await lib.getDocument({data:buf,isEvalSupported:false}).promise;
   }catch(e){toast("No se pudo abrir ese archivo");return}
   key="pdf:pos:"+f.name+":"+f.size;
   $("name").textContent=f.name;document.title=f.name.replace(/\.pdf$/i,"");
