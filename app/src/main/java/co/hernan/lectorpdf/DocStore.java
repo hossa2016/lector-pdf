@@ -1,0 +1,137 @@
+package co.hernan.lectorpdf;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.security.MessageDigest;
+
+/** Registro de documentos: cada id apunta a un archivo propio de la app o a uno elegido en el teléfono. */
+final class DocStore {
+    private final Context ctx;
+    private final SharedPreferences prefs;
+    private final File dir;
+
+    DocStore(Context c) {
+        ctx = c.getApplicationContext();
+        prefs = ctx.getSharedPreferences("docs", Context.MODE_PRIVATE);
+        dir = new File(ctx.getNoBackupFilesDir(), "docs");
+        dir.mkdirs();
+    }
+
+    static boolean validId(String id) { return id != null && id.matches("[a-z0-9]{1,64}"); }
+
+    private static String hex(byte[] b) {
+        StringBuilder s = new StringBuilder();
+        for (int i = 0; i < 12; i++) s.append(String.format("%02x", b[i]));
+        return s.toString();
+    }
+
+    /** Archivo elegido con el selector: se recuerda el permiso si el teléfono lo deja; si no, se copia. */
+    String register(Uri uri, String name, boolean persistable) throws Exception {
+        if (persistable) {
+            try {
+                ctx.getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                String id = "u" + hex(MessageDigest.getInstance("SHA-1").digest(uri.toString().getBytes("UTF-8")));
+                put(id, name, uri.toString());
+                return id;
+            } catch (SecurityException ignored) { }
+        }
+        File tmp = File.createTempFile("in", ".tmp", dir);
+        MessageDigest md = MessageDigest.getInstance("SHA-1");
+        try (InputStream in = ctx.getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(tmp)) {
+            if (in == null) throw new FileNotFoundException();
+            byte[] b = new byte[65536];
+            int n;
+            while ((n = in.read(b)) > 0) { out.write(b, 0, n); md.update(b, 0, n); }
+        } catch (Exception e) {
+            tmp.delete();
+            throw e;
+        }
+        return adopt(tmp, "c" + hex(md.digest()), name);
+    }
+
+    String adopt(File tmp, String id, String name) throws IOException {
+        File f = file(id);
+        if (f.exists()) tmp.delete();
+        else if (!tmp.renameTo(f)) { tmp.delete(); throw new IOException("rename"); }
+        put(id, name, null);
+        return id;
+    }
+
+    File temp() throws IOException { return File.createTempFile("new", ".tmp", dir); }
+
+    void cleanTemps() {
+        File[] l = dir.listFiles((d, n) -> n.endsWith(".tmp"));
+        if (l != null) for (File f : l) f.delete();
+    }
+
+    private File file(String id) { return new File(dir, id + ".bin"); }
+
+    private void put(String id, String name, String uri) {
+        try {
+            JSONObject o = new JSONObject().put("name", name);
+            if (uri != null) o.put("uri", uri);
+            prefs.edit().putString(id, o.toString()).apply();
+        } catch (Exception ignored) { }
+    }
+
+    private JSONObject get(String id) {
+        try {
+            String s = validId(id) ? prefs.getString(id, null) : null;
+            return s == null ? null : new JSONObject(s);
+        } catch (Exception e) { return null; }
+    }
+
+    String name(String id) {
+        JSONObject o = get(id);
+        return o == null ? "documento.pdf" : o.optString("name", "documento.pdf");
+    }
+
+    void rename(String id, String name) {
+        JSONObject o = get(id);
+        if (o != null) put(id, name, o.has("uri") ? o.optString("uri") : null);
+    }
+
+    ParcelFileDescriptor fd(String id) throws FileNotFoundException {
+        JSONObject o = get(id);
+        if (o == null) throw new FileNotFoundException();
+        if (o.has("uri")) {
+            try { return ctx.getContentResolver().openFileDescriptor(Uri.parse(o.optString("uri")), "r"); }
+            catch (SecurityException e) { throw new FileNotFoundException(); }
+        }
+        return ParcelFileDescriptor.open(file(id), ParcelFileDescriptor.MODE_READ_ONLY);
+    }
+
+    InputStream open(String id) throws IOException {
+        JSONObject o = get(id);
+        if (o == null) throw new FileNotFoundException();
+        if (o.has("uri")) {
+            InputStream in = ctx.getContentResolver().openInputStream(Uri.parse(o.optString("uri")));
+            if (in == null) throw new FileNotFoundException();
+            return in;
+        }
+        return new FileInputStream(file(id));
+    }
+
+    void forget(String id) {
+        JSONObject o = get(id);
+        if (o == null) return;
+        if (o.has("uri")) {
+            try { ctx.getContentResolver().releasePersistableUriPermission(Uri.parse(o.optString("uri")), Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+            catch (Exception ignored) { }
+        } else file(id).delete();
+        prefs.edit().remove(id).apply();
+    }
+}

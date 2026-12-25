@@ -1,18 +1,36 @@
 package co.hernan.lectorpdf;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
+import android.os.ParcelFileDescriptor;
+import android.print.PageRange;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintDocumentInfo;
+import android.print.PrintManager;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.util.Base64;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -20,29 +38,49 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.Text;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+
+import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
     private static final String HOST = "app.local";
-    private static final int PICK = 41;
+    private static final int PICK = 41, CHOOSE = 42, CAMERA = 43, SAVE = 44;
 
     private WebView web;
-    private volatile Uri current;
-    private String currentName = "documento.pdf";
-    private long currentSize = -1;
-    private boolean pageReady = false;
-    private boolean full = false;
+    private DocStore docs;
+    private final ExecutorService work = Executors.newSingleThreadExecutor();
+    private boolean pageReady = false, full = false;
+    private String pendingJs;
+    private ValueCallback<Uri[]> chooser;
+    private Uri shot;
+    private String saveId;
+    private TextToSpeech tts;
+    private int ttsState = 0; // 0 sin iniciar, 1 iniciando, 2 lista, 3 falló
+    private Runnable ttsNext;
+    private TextRecognizer ocr;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        Window w = getWindow();
-        w.setStatusBarColor(Color.parseColor("#1f2228"));
-        w.setNavigationBarColor(Color.parseColor("#1f2228"));
+        docs = new DocStore(this);
+        if (state == null) work.execute(() -> { docs.cleanTemps(); cleanShots(); });
+        else saveId = state.getString("saveId");
 
         web = new WebView(this);
         setContentView(web);
@@ -53,30 +91,70 @@ public class MainActivity extends Activity {
         s.setAllowContentAccess(false);
         s.setBuiltInZoomControls(false);
         s.setSupportZoom(false);
+        s.setTextZoom(100);
         web.addJavascriptInterface(new Bridge(), "Android");
         web.setWebViewClient(new WebViewClient() {
             @Override
-            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
-                return serve(req.getUrl());
-            }
+            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) { return serve(req.getUrl()); }
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
                 Uri u = req.getUrl();
                 if (HOST.equals(u.getHost())) return false;
-                try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) {}
+                String c = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
+                // Un PDF solo puede abrir enlaces normales, nunca otras partes del teléfono
+                if (c.equals("https") || c.equals("http") || c.equals("mailto") || c.equals("tel")) {
+                    try { startActivity(new Intent(c.equals("tel") ? Intent.ACTION_DIAL : Intent.ACTION_VIEW, u)); } catch (Exception ignored) { }
+                }
                 return true;
             }
 
             @Override
             public void onPageFinished(WebView v, String url) {
                 pageReady = true;
-                if (current != null) pushToPage();
+                if (pendingJs != null) { v.evaluateJavascript(pendingJs, null); pendingJs = null; }
+            }
+        });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                if (chooser != null) chooser.onReceiveValue(null);
+                chooser = cb;
+                String type = p.getAcceptTypes().length > 0 && !p.getAcceptTypes()[0].isEmpty() ? p.getAcceptTypes()[0] : "*/*";
+                try {
+                    if (p.isCaptureEnabled()) {
+                        String name = System.currentTimeMillis() + ".jpg";
+                        FilesProvider.shotFile(MainActivity.this, name).createNewFile();
+                        shot = FilesProvider.shot(name);
+                        Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                        i.putExtra(MediaStore.EXTRA_OUTPUT, shot);
+                        i.setClipData(ClipData.newRawUri("", shot));
+                        i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivityForResult(i, CAMERA);
+                    } else {
+                        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                        i.addCategory(Intent.CATEGORY_OPENABLE);
+                        i.setType(type);
+                        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+                        startActivityForResult(i, CHOOSE);
+                    }
+                } catch (Exception e) {
+                    toast(p.isCaptureEnabled() ? "No se pudo abrir la cámara" : "No hay selector de archivos");
+                    chooser = null;
+                    cb.onReceiveValue(null);
+                }
+                return true;
             }
         });
 
-        handle(getIntent());
+        if (state == null) handle(getIntent());
         web.loadUrl("https://" + HOST + "/index.html");
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putString("saveId", saveId);
     }
 
     @Override
@@ -86,76 +164,127 @@ public class MainActivity extends Activity {
         handle(intent);
     }
 
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        js("window.onTheme&&onTheme(" + night() + ")");
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (tts != null) tts.shutdown();
+        if (ocr != null) ocr.close();
+        work.shutdown();
+        web.destroy();
+        super.onDestroy();
+    }
+
+    private void cleanShots() {
+        File[] l = new File(getCacheDir(), "shots").listFiles();
+        if (l != null) for (File f : l) f.delete();
+    }
+
+    private boolean night() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private void toast(String t) { runOnUiThread(() -> Toast.makeText(this, t, Toast.LENGTH_LONG).show()); }
+
+    private void js(String code) {
+        runOnUiThread(() -> { if (pageReady && !isDestroyed()) web.evaluateJavascript(code, null); });
+    }
+
     private void handle(Intent intent) {
         if (intent == null) return;
         Uri uri = null;
-        if (Intent.ACTION_VIEW.equals(intent.getAction())) {
-            uri = intent.getData();
-        } else if (Intent.ACTION_SEND.equals(intent.getAction())) {
-            uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-        }
-        if (uri != null) setDocument(uri);
+        if (Intent.ACTION_VIEW.equals(intent.getAction())) uri = intent.getData();
+        else if (Intent.ACTION_SEND.equals(intent.getAction())) uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        if (uri != null) setDocument(uri, false);
     }
 
-    private void setDocument(Uri uri) {
-        current = uri;
-        currentName = "documento.pdf";
-        currentSize = -1;
-        try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
-            if (c != null && c.moveToFirst()) {
-                int n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                int z = c.getColumnIndex(OpenableColumns.SIZE);
-                if (n >= 0 && !c.isNull(n)) currentName = c.getString(n);
-                if (z >= 0 && !c.isNull(z)) currentSize = c.getLong(z);
-            }
-        } catch (Exception e) {
-            String last = uri.getLastPathSegment();
-            if (last != null) currentName = last;
-        }
-        if (pageReady) pushToPage();
+    private void setDocument(Uri uri, boolean persistable) {
+        work.execute(() -> {
+            String name = uri.getLastPathSegment();
+            long size = -1;
+            try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    int n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME), z = c.getColumnIndex(OpenableColumns.SIZE);
+                    if (n >= 0 && !c.isNull(n)) name = c.getString(n);
+                    if (z >= 0 && !c.isNull(z)) size = c.getLong(z);
+                }
+            } catch (Exception ignored) { }
+            if (name == null || name.isEmpty()) name = "documento.pdf";
+            try {
+                String id = docs.register(uri, name, persistable);
+                String code = "window.openFromApp&&openFromApp(" + JSONObject.quote(id) + "," + JSONObject.quote(name) + "," + size + ")";
+                runOnUiThread(() -> { if (pageReady) web.evaluateJavascript(code, null); else pendingJs = code; });
+            } catch (Exception e) { toast("No se pudo abrir ese archivo"); }
+        });
     }
 
-    private void pushToPage() {
-        String js = "window.openFromApp && window.openFromApp(" + JSONObject.quote(currentName) + "," + currentSize + ")";
-        web.post(() -> web.evaluateJavascript(js, null));
+    private static WebResourceResponse notFound(Map<String, String> h) {
+        return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", h, new ByteArrayInputStream(new byte[0]));
     }
 
     private WebResourceResponse serve(Uri url) {
-        if (!HOST.equals(url.getHost())) return null;
-        String path = url.getPath() == null ? "/" : url.getPath();
+        String scheme = url.getScheme();
+        if ("data".equals(scheme) || "blob".equals(scheme)) return null;
         Map<String, String> h = new HashMap<>();
-        h.put("Access-Control-Allow-Origin", "*");
         h.put("Cache-Control", "no-store");
+        if (!HOST.equals(url.getHost())) return notFound(h); // la app nunca carga nada de internet
+        String path = url.getPath() == null ? "/" : url.getPath();
         try {
-            if (path.equals("/doc.pdf")) {
-                Uri u = current;
-                if (u == null) return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", h, new java.io.ByteArrayInputStream(new byte[0]));
-                InputStream in = getContentResolver().openInputStream(u);
-                return new WebResourceResponse("application/pdf", null, 200, "OK", h, in);
-            }
-            String file = path.startsWith("/") ? path.substring(1) : path;
+            if (path.startsWith("/doc/")) return new WebResourceResponse("application/pdf", null, 200, "OK", h, docs.open(path.substring(5)));
+            String file = path.substring(1);
             if (file.isEmpty()) file = "index.html";
-            String mime = file.endsWith(".html") ? "text/html" : file.endsWith(".js") ? "application/javascript" : "application/octet-stream";
-            return new WebResourceResponse(mime, "utf-8", 200, "OK", h, getAssets().open(file));
-        } catch (Exception e) {
-            return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", h, new java.io.ByteArrayInputStream(new byte[0]));
-        }
+            String mime = file.endsWith(".html") ? "text/html" : file.endsWith(".js") ? "application/javascript"
+                    : file.endsWith(".css") ? "text/css" : file.endsWith(".woff") ? "font/woff" : "application/octet-stream";
+            return new WebResourceResponse(mime, file.endsWith(".woff") ? null : "utf-8", 200, "OK", h, getAssets().open(file));
+        } catch (Exception e) { return notFound(h); }
     }
 
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req == PICK && res == RESULT_OK && data != null && data.getData() != null) {
-            Uri u = data.getData();
-            try { getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) {}
-            setDocument(u);
+        boolean ok = res == RESULT_OK;
+        if (req == PICK && ok && data != null && data.getData() != null) setDocument(data.getData(), true);
+        if (req == CHOOSE || req == CAMERA) {
+            Uri[] out = null;
+            if (ok && req == CAMERA && shot != null) out = new Uri[]{shot};
+            else if (ok && data != null) {
+                ClipData c = data.getClipData();
+                if (c != null && c.getItemCount() > 0) {
+                    out = new Uri[c.getItemCount()];
+                    for (int i = 0; i < out.length; i++) out[i] = c.getItemAt(i).getUri();
+                } else if (data.getData() != null) out = new Uri[]{data.getData()};
+            }
+            if (chooser != null) chooser.onReceiveValue(out);
+            chooser = null;
+            shot = null;
         }
+        if (req == SAVE && ok && data != null && data.getData() != null && saveId != null) {
+            Uri to = data.getData();
+            String id = saveId;
+            work.execute(() -> {
+                try (InputStream in = docs.open(id); OutputStream out = getContentResolver().openOutputStream(to, "wt")) {
+                    copy(in, out);
+                    toast("Guardado en el teléfono");
+                } catch (Exception e) { toast("No se pudo guardar el archivo"); }
+            });
+        }
+    }
+
+    private static void copy(InputStream in, OutputStream out) throws java.io.IOException {
+        byte[] b = new byte[65536];
+        int n;
+        while ((n = in.read(b)) > 0) out.write(b, 0, n);
     }
 
     @Override
     public void onBackPressed() {
         if (full) { setFull(false); return; }
-        super.onBackPressed();
+        if (!pageReady) { super.onBackPressed(); return; }
+        web.evaluateJavascript("window.onBack?onBack():false", r -> { if (!"true".equals(r)) finish(); });
     }
 
     @SuppressWarnings("deprecation")
@@ -169,42 +298,202 @@ public class MainActivity extends Activity {
         } else {
             d.setSystemUiVisibility(0);
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            js("bars()");
         }
     }
 
+    private void withVoice(Runnable r) {
+        if (ttsState == 2) { r.run(); return; }
+        ttsNext = r;
+        if (ttsState == 1) return;
+        ttsState = 1;
+        tts = new TextToSpeech(this, st -> runOnUiThread(() -> {
+            ttsState = st == TextToSpeech.SUCCESS ? 2 : 3;
+            if (ttsState == 2) tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override public void onStart(String id) { }
+                @Override public void onDone(String id) { spoken(id, true); }
+                @Override public void onError(String id) { spoken(id, false); }
+            });
+            Runnable n = ttsNext;
+            ttsNext = null;
+            if (n != null) n.run();
+        }));
+    }
+
+    private void spoken(String id, boolean ok) { js("window.onSpeech&&onSpeech(" + JSONObject.quote(id) + "," + ok + ")"); }
+
     private class Bridge {
+        private File out;
+        private FileOutputStream stream;
+        private String outName;
+
         @JavascriptInterface
         public void pick() {
             runOnUiThread(() -> {
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE);
                 i.setType("application/pdf");
-                try { startActivityForResult(i, PICK); }
-                catch (Exception e) { Toast.makeText(MainActivity.this, "No hay selector de archivos", Toast.LENGTH_SHORT).show(); }
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                try { startActivityForResult(i, PICK); } catch (Exception e) { toast("No hay selector de archivos"); }
+            });
+        }
+
+        @JavascriptInterface public void toggleFull() { runOnUiThread(() -> setFull(!full)); }
+        @JavascriptInterface public boolean isNight() { return night(); }
+
+        @SuppressWarnings("deprecation")
+        @JavascriptInterface
+        public void bars(String top, boolean darkIconsTop, String bottom, boolean darkIconsBottom) {
+            runOnUiThread(() -> {
+                if (full) return;
+                Window w = getWindow();
+                w.setStatusBarColor(Color.parseColor(top));
+                int f = darkIconsTop ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0;
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    w.setNavigationBarColor(Color.parseColor(bottom));
+                    if (darkIconsBottom) f |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+                w.getDecorView().setSystemUiVisibility(f);
+            });
+        }
+
+        /* Guardado por partes: un PDF grande no cabe en un solo mensaje */
+        @JavascriptInterface
+        public synchronized String saveBegin(String name) {
+            try {
+                if (stream != null) { stream.close(); out.delete(); }
+                out = docs.temp();
+                stream = new FileOutputStream(out);
+                outName = name;
+                return out.getName();
+            } catch (Exception e) { stream = null; return ""; }
+        }
+
+        @JavascriptInterface
+        public synchronized boolean saveChunk(String token, String data) {
+            if (stream == null || !out.getName().equals(token)) return false;
+            try { stream.write(Base64.decode(data, Base64.DEFAULT)); return true; }
+            catch (Exception e) {
+                try { stream.close(); } catch (Exception ignored) { }
+                stream = null;
+                out.delete();
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public synchronized String saveEnd(String token) {
+            if (stream == null || !out.getName().equals(token)) return "";
+            try {
+                stream.close();
+                stream = null;
+                return docs.adopt(out, "n" + Long.toString(System.currentTimeMillis(), 36) + Integer.toString((int) (Math.random() * 1e6), 36), outName);
+            } catch (Exception e) { stream = null; return ""; }
+        }
+
+        @JavascriptInterface public void rename(String id, String name) { docs.rename(id, name); }
+        @JavascriptInterface public void forget(String id) { docs.forget(id); }
+
+        @JavascriptInterface
+        public void share(String id) {
+            if (!DocStore.validId(id)) return;
+            runOnUiThread(() -> {
+                String name = docs.name(id);
+                Uri u = FilesProvider.doc(id, name);
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType(FilesProvider.mime(name));
+                i.putExtra(Intent.EXTRA_STREAM, u);
+                i.setClipData(ClipData.newRawUri(name, u));
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try { startActivity(Intent.createChooser(i, "Compartir")); } catch (Exception ignored) { }
             });
         }
 
         @JavascriptInterface
-        public void toggleFull() {
-            runOnUiThread(() -> setFull(!full));
-        }
-
-        @JavascriptInterface
-        public boolean isNight() {
-            int m = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-            return m == Configuration.UI_MODE_NIGHT_YES;
-        }
-
-        @JavascriptInterface
-        public void share() {
-            Uri u = current;
-            if (u == null) return;
+        public void saveAs(String id) {
+            if (!DocStore.validId(id)) return;
             runOnUiThread(() -> {
-                Intent i = new Intent(Intent.ACTION_SEND);
-                i.setType("application/pdf");
-                i.putExtra(Intent.EXTRA_STREAM, u);
-                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                try { startActivity(Intent.createChooser(i, "Compartir PDF")); } catch (Exception ignored) {}
+                saveId = id;
+                String name = docs.name(id);
+                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType(FilesProvider.mime(name));
+                i.putExtra(Intent.EXTRA_TITLE, name);
+                try { startActivityForResult(i, SAVE); } catch (Exception e) { toast("No hay dónde guardar el archivo"); }
+            });
+        }
+
+        @JavascriptInterface
+        public void copy(String t) {
+            runOnUiThread(() -> ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Texto", t)));
+        }
+
+        @JavascriptInterface
+        public void speak(String id, String text, String lang, float rate) {
+            runOnUiThread(() -> withVoice(() -> {
+                if (ttsState != 2) { ttsState = 0; spoken(id, false); return; }
+                Locale l = Locale.forLanguageTag(lang);
+                int a = tts.setLanguage(l);
+                if (a == TextToSpeech.LANG_MISSING_DATA || a == TextToSpeech.LANG_NOT_SUPPORTED) a = tts.setLanguage(new Locale(l.getLanguage()));
+                if (a == TextToSpeech.LANG_MISSING_DATA || a == TextToSpeech.LANG_NOT_SUPPORTED) { spoken(id, false); return; }
+                tts.setSpeechRate(rate);
+                if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) spoken(id, false);
+            }));
+        }
+
+        @JavascriptInterface public void hush() { runOnUiThread(() -> { ttsNext = null; if (tts != null && ttsState == 2) tts.stop(); }); }
+
+        @JavascriptInterface
+        public void ocr(int id, String jpeg) {
+            byte[] b = Base64.decode(jpeg, Base64.DEFAULT);
+            Bitmap bmp = BitmapFactory.decodeByteArray(b, 0, b.length);
+            if (bmp == null) { js("onOcr(" + id + ",null)"); return; }
+            runOnUiThread(() -> {
+                try {
+                    if (ocr == null) ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+                    ocr.process(InputImage.fromBitmap(bmp, 0))
+                            .addOnSuccessListener(t -> js("onOcr(" + id + "," + lines(t) + ")"))
+                            .addOnFailureListener(e -> js("onOcr(" + id + ",null)"));
+                } catch (Exception e) { js("onOcr(" + id + ",null)"); }
+            });
+        }
+
+        private String lines(Text t) {
+            JSONArray a = new JSONArray();
+            for (Text.TextBlock k : t.getTextBlocks()) for (Text.Line l : k.getLines()) {
+                Rect r = l.getBoundingBox();
+                if (r == null) continue;
+                try { a.put(new JSONObject().put("t", l.getText()).put("x", r.left).put("y", r.top).put("w", r.width()).put("h", r.height())); }
+                catch (Exception ignored) { }
+            }
+            // Separadores de línea que JavaScript antiguo no acepta dentro de un texto
+            return a.toString().replace("\u2028", " ").replace("\u2029", " ");
+        }
+
+        @JavascriptInterface
+        public void print(String id) {
+            if (!DocStore.validId(id)) return;
+            runOnUiThread(() -> {
+                String name = docs.name(id);
+                PrintDocumentAdapter ad = new PrintDocumentAdapter() {
+                    @Override
+                    public void onLayout(PrintAttributes o, PrintAttributes n, CancellationSignal c, LayoutResultCallback cb, Bundle x) {
+                        if (c.isCanceled()) { cb.onLayoutCancelled(); return; }
+                        cb.onLayoutFinished(new PrintDocumentInfo.Builder(name).setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).build(), !n.equals(o));
+                    }
+
+                    @Override
+                    public void onWrite(PageRange[] p, ParcelFileDescriptor to, CancellationSignal c, WriteResultCallback cb) {
+                        work.execute(() -> {
+                            try (InputStream in = docs.open(id); OutputStream out = new FileOutputStream(to.getFileDescriptor())) {
+                                MainActivity.copy(in, out);
+                                cb.onWriteFinished(new PageRange[]{PageRange.ALL_PAGES});
+                            } catch (Exception e) { cb.onWriteFailed("No se pudo leer el PDF"); }
+                        });
+                    }
+                };
+                try { ((PrintManager) getSystemService(Context.PRINT_SERVICE)).print(name, ad, null); }
+                catch (Exception e) { toast("No se pudo abrir la impresión"); }
             });
         }
     }
