@@ -10,14 +10,17 @@
 <body data-screen="home">
 
 <section id="home" class="screen">
+  <div id="wash" aria-hidden="true"></div>
   <div id="desk"></div>
-  <nav id="quick" aria-label="Acciones"></nav>
-  <div class="shelfbar">
-    <button class="tab" data-tab="all">Recientes</button>
-    <button class="tab" data-tab="fav">Favoritos</button>
-    <input id="filter" type="search" placeholder="Filtrar" aria-label="Filtrar documentos por nombre">
+  <div class="wall">
+    <div class="shelfbar">
+      <button class="tab" data-tab="all">Recientes</button>
+      <button class="tab" data-tab="fav">Favoritos</button>
+      <input id="filter" type="search" placeholder="Filtrar" aria-label="Filtrar documentos por nombre">
+    </div>
+    <div id="shelf"></div>
   </div>
-  <div id="shelf"></div>
+  <nav id="quick" aria-label="Acciones"></nav>
 </section>
 
 <section id="reader" class="screen">

@@ -43,6 +43,7 @@ async function busy(text,fn){
 async function guard(text,fn,fail){
   try{return await busy(text,fn)}catch(e){console.error(e);toast(e&&e.nice||fail||"No se pudo completar. Inténtalo de nuevo.",4000);return null}
 }
+const title=n=>baseName(n).replace(/_+/g," ").trim();
 const nice=m=>Object.assign(new Error(m),{nice:m});
 const show=s=>{document.body.dataset.screen=s};
 const screen=()=>document.body.dataset.screen;
@@ -148,8 +149,8 @@ const blobBytes=async b=>new Uint8Array(await b.arrayBuffer());
 async function deliver(bytes,name,note){
   const id=await host.save(name,bytes);
   let thumb="",pages=0;
-  try{const d=await lib.getDocument({data:bytes.slice(),isEvalSupported:false}).promise;pages=d.numPages;thumb=(await drawPage(d,1,260)).toDataURL("image/jpeg",.7);d.destroy()}catch(e){}
-  shelfPut(id,{name:cleanName(name),size:bytes.length,pages,thumb,made:true});
+  try{const d=await lib.getDocument({data:bytes.slice(),isEvalSupported:false}).promise;pages=d.numPages;thumb=(await drawPage(d,1,480)).toDataURL("image/jpeg",.7);d.destroy()}catch(e){}
+  shelfPut(id,{name:cleanName(name),size:bytes.length,pages,thumb,big:1,made:true});
   return {id,name:cleanName(name),size:bytes.length,note};
 }
 function delivered(r){
