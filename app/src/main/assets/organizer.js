@@ -51,7 +51,7 @@ async function assemble(list,name,note){
     let last=[595.28,841.89];
     for(const it of list){if(it.blank){out.addPage(last);continue}const p=out.addPage(got.get(it));if(it.rot)p.setRotation(L.degrees((p.getRotation().angle+it.rot)%360));const z=p.getSize(),t=p.getRotation().angle%180;last=t?[z.height,z.width]:[z.width,z.height]}
     const pw=O.src.map(s=>s.pdf._pw).find(Boolean);if(pw)out.encrypt({userPassword:pw,ownerPassword:pw});
-    await say("Guardando…");return deliver(await out.save(),name,note);
+    await say("Guardando…");return deliver(await out.save(),name,pw?"Quedó protegido con la contraseña del PDF original.":note);
   },"No se pudo armar el PDF. Tus archivos originales no cambiaron.");
 }
 async function extract(){const r=await assemble(O.list.filter(x=>O.sel.has(x)),baseName(O.name)+" (extracto).pdf");delivered(r)}

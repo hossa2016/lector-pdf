@@ -15,7 +15,7 @@ async function watermark(){
   const t=await askText("Marca de agua","Se escribe en diagonal sobre todas las páginas de una copia.","","Aplicar");if(!t||!t.trim())return;
   delivered(await remake(" (marca de agua)",async(doc,pdf)=>{
     const v=await views(pdf,range(pdf.numPages)),L=await pdfLib(),f=await doc.embedFont(L.StandardFonts.Helvetica),items=[];
-    for(const n in v){const{w,h:hh}=v[n],rot=-Math.atan2(hh,w);let u;try{u=f.widthOfTextAtSize(t,1)}catch(e){u=textBox({size:1,text:t}).w}
+    for(const n in v){const{w,h:hh}=v[n],rot=-Math.atan2(hh,w);const u=latin(t)?f.widthOfTextAtSize(t,1):textBox({size:100,text:t}).w/100;
       items.push({p:+n,type:"text",text:t.trim(),size:Math.min(110,Math.hypot(w,hh)*.68/u),color:"#5a6b72",op:.22,rot,x:w/2,y:hh/2,center:true})}
     await bake(doc,items,v)}));
 }

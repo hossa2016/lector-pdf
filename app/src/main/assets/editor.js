@@ -19,7 +19,7 @@ async function startEdit(tool="hl"){
 async function leaveEdit(force){
   if(!E)return true;
   if(!force&&E.dirty&&!(await ask("¿Salir sin guardar?","Se perderán los cambios que hiciste en este PDF.","Salir sin guardar","bad")))return false;
-  E=null;cur=null;document.body.classList.remove("editing","draws");P.forEach(p=>{if(p&&p.ov){p.ov.remove();p.ov=null}});return true;
+  E=null;cur=null;document.body.classList.remove("editing","draws");P.forEach(p=>{if(p&&p.ov){p.ov.remove();p.hl.remove();p.ov=p.hl=null}});return true;
 }
 function setTool(t){
   if(t==="sign"){signSheet();return}
@@ -65,20 +65,20 @@ function bbox(it){
 }
 function node(it){
   let n;
-  if(it.type==="stroke")n=s$("path",{d:pathOf(it.pts),fill:"none",stroke:it.color,"stroke-width":it.w,"stroke-linecap":it.mul?"butt":"round","stroke-linejoin":"round",style:it.mul?"mix-blend-mode:multiply":""});
+  if(it.type==="stroke")n=s$("path",{d:pathOf(it.pts),fill:"none",stroke:it.color,"stroke-width":it.w,"stroke-linecap":it.mul?"butt":"round","stroke-linejoin":"round"});
   else if(it.type==="rect")n=s$("rect",{x:it.x,y:it.y,width:it.w,height:it.h,fill:it.color});
   else if(it.type==="img")n=s$("image",{x:it.x,y:it.y,width:it.w,height:it.h,href:it.src,preserveAspectRatio:"none"});
   else{n=s$("text",{"font-size":it.size,fill:it.color,"font-family":FONT,style:"white-space:pre"});it.text.split("\n").forEach((l,i)=>{const t=s$("tspan",{x:it.x,y:it.y+it.size*(.95+1.2*i)});t.textContent=l||" ";n.append(t)})}
   return n;
 }
 function overlay(p){
-  if(p.ov)return;p.ov=s$("svg",{class:"ov",viewBox:`0 0 ${p.w} ${p.h}`,preserveAspectRatio:"none"});p.el.append(p.ov);
+  if(p.ov)return;p.hl=s$("svg",{class:"ov mul",viewBox:`0 0 ${p.w} ${p.h}`,preserveAspectRatio:"none"});p.el.append(p.hl);p.ov=s$("svg",{class:"ov",viewBox:`0 0 ${p.w} ${p.h}`,preserveAspectRatio:"none"});p.el.append(p.ov);
   p.ov.addEventListener("pointerdown",e=>down(e,p));paint(p);
 }
 function paint(p){
-  p.ov.replaceChildren();
+  p.ov.replaceChildren();p.hl.replaceChildren();
   for(const it of E.items){
-    if(it.p!==p.i)continue;const n=node(it);n.setAttribute("class","it");n.dataset.id=it.id;p.ov.append(n);
+    if(it.p!==p.i)continue;const n=node(it);n.setAttribute("class","it");n.dataset.id=it.id;(it.mul?p.hl:p.ov).append(n);
     if(it.type==="text"||it.type==="stroke"){const b=bbox(it);p.ov.append(s$("rect",{x:b.x-5,y:b.y-5,width:b.w+10,height:b.h+10,fill:"transparent",class:"it","data-id":it.id}))}
     if(it.id===E.sel){const b=bbox(it);p.ov.append(s$("rect",{class:"sel",x:b.x-3,y:b.y-3,width:b.w+6,height:b.h+6}));
       if(it.type!=="stroke"){const c=s$("circle",{class:"hd",cx:b.x+b.w+3,cy:b.y+b.h+3,r:11/R.scale});p.ov.append(c)}}
@@ -96,7 +96,7 @@ function track2(e,move,up){
 function down(e,p){
   if(!E||!e.isPrimary||e.button>0||cur)return;const [x0,y0]=at(e,p);const t=E.tool;
   if(t==="hl"||t==="pen"){
-    const it={id:uid++,p:p.i,type:"stroke",pts:[[x0,y0]],color:t==="hl"?E.hl:E.pen,w:t==="hl"?E.hlw:E.penw,mul:t==="hl"};let n=node(it);p.ov.append(n);
+    const it={id:uid++,p:p.i,type:"stroke",pts:[[x0,y0]],color:t==="hl"?E.hl:E.pen,w:t==="hl"?E.hlw:E.penw,mul:t==="hl"};let n=node(it);(it.mul?p.hl:p.ov).append(n);
     track2(e,ev=>{for(const v of (ev.getCoalescedEvents?ev.getCoalescedEvents():[]).concat(ev)){const q=at(v,p),l=it.pts.at(-1);if(t==="hl")it.pts[1]=[q[0],Math.abs(q[1]-y0)<Math.abs(q[0]-x0)*.35+4?y0:q[1]];else if(Math.hypot(q[0]-l[0],q[1]-l[1])>.7)it.pts.push(q)}n.setAttribute("d",pathOf(it.pts))},
       ()=>{if(t==="hl"&&(it.pts.length<2||Math.hypot(it.pts[1][0]-x0,it.pts[1][1]-y0)<3)){redraw();return}edit(()=>{E.items=[...E.items,it]})});
   }else if(t==="cover"){
@@ -107,7 +107,8 @@ function down(e,p){
     let far=false;track2(e,ev=>{const q=at(ev,p);if(Math.hypot(q[0]-x0,q[1]-y0)>8)far=true},()=>{if(!far)textSheet(null,p.i,x0,y0)});
   }else{
     const hd=e.target.classList.contains("hd"),id=hd?E.sel:+e.target.dataset.id;if(!id){if(E.sel)select(null);return}
-    select(id);const o=E.items.find(i=>i.id===id),b=bbox(o);let ch=null;
+    // Se repinta en el siguiente cuadro: quitar ahora el elemento tocado haría que Android desplace la hoja
+    if(E.sel!==id){E.sel=id;requestAnimationFrame(()=>E&&redraw())}const o=E.items.find(i=>i.id===id),b=bbox(o);let ch=null;
     track2(e,ev=>{const q=at(ev,p),dx=q[0]-x0,dy=q[1]-y0;if(!ch&&Math.hypot(dx,dy)<2)return;
       if(hd){const k=Math.max(.08,Math.max((b.w+dx)/b.w,(b.h+dy)/b.h));ch=o.type==="text"?{size:Math.max(4,Math.round(o.size*k*10)/10)}:o.type==="rect"?{w:Math.max(3,b.w+dx),h:Math.max(3,b.h+dy)}:{w:o.w*k,h:o.h*k}}
       else ch=o.type==="stroke"?{pts:o.pts.map(z=>[z[0]+dx,z[1]+dy])}:{x:o.x+dx,y:o.y+dy};
@@ -158,6 +159,9 @@ function signSheet(){
 /* Escribe los elementos en el PDF. views[i]={t: transformación de PDF.js a escala 1} */
 const inv=([a,b,c,d,e,f])=>{const k=a*d-b*c;return[d/k,-b/k,-c/k,a/k,(c*f-d*e)/k,(b*e-a*f)/k]};
 const rgb=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)/255);
+/* Letras que trae la fuente estándar de los PDF; lo demás (emojis, otros alfabetos) se dibuja como imagen */
+const LATIN=/[^\x20-\x7e\xa0-\xff€‚„…†‡‰Š‹ŒŽ‘’“”•–—™š›œžŸ]/g;
+const latin=t=>t.search(LATIN)<0;
 async function bake(doc,items,views){
   const L=await pdfLib(),pages=doc.getPages(),cache=new Map(),by=new Map();let font=null;
   for(const it of items){if(!by.has(it.p))by.set(it.p,[]);by.get(it.p).push(it)}
@@ -166,7 +170,7 @@ async function bake(doc,items,views){
     const pg=pages[n-1],ops=[L.pushGraphicsState(),L.concatTransformationMatrix(...inv(views[n].t))];
     const gs=(op,mul)=>L.setGraphicsState(pg.node.newExtGState("LpG",doc.context.register(doc.context.obj({Type:"ExtGState",ca:op,CA:op,BM:mul?"Multiply":"Normal"}))));
     const img=async(src,x,y,w,hh)=>{const im=await image(src);ops.push(L.pushGraphicsState(),L.concatTransformationMatrix(w,0,0,-hh,x,y+hh),L.drawObject(pg.node.newXObject("LpI",im.ref)),L.popGraphicsState())};
-    for(const it of list){
+    for(const it of [...list.filter(x=>x.mul),...list.filter(x=>!x.mul)]){ // los resaltados van debajo, igual que en pantalla
       ops.push(L.pushGraphicsState());if(it.mul||it.op)ops.push(gs(it.op||1,it.mul));
       if(it.type==="stroke"){
         const q=it.pts;ops.push(L.setStrokingRgbColor(...rgb(it.color)),L.setLineWidth(it.w),L.setLineCap(it.mul?0:1),L.setLineJoin(1),L.moveTo(...q[0]));
@@ -177,11 +181,10 @@ async function bake(doc,items,views){
       else{
         font=font||await doc.embedFont(L.StandardFonts.Helvetica);
         if(it.rot)ops.push(L.concatTransformationMatrix(Math.cos(it.rot),Math.sin(it.rot),-Math.sin(it.rot),Math.cos(it.rot),it.x,it.y));
-        const X=it.rot?0:it.x,Y=it.rot?0:it.y,lines=it.text.split("\n");let enc=null;
-        try{enc=lines.map(l=>font.encodeText(it.ghost?[...l].filter(c=>{try{font.encodeText(c);return true}catch(e){return false}}).join(""):l))}catch(e){}
+        const X=it.rot?0:it.x,Y=it.rot?0:it.y,lines=(it.ghost?it.text.replace(LATIN,""):it.text).split("\n"),enc=lines.every(latin)?lines.map(l=>font.encodeText(l)):null;
         if(enc){
           const F=pg.node.newFontDictionary("LpF",font.ref);ops.push(L.beginText(),L.setFontAndSize(F,it.size),L.setFillingRgbColor(...rgb(it.color||"#000000")));
-          if(it.ghost){const w=font.widthOfTextAtSize(enc[0].asString?lines[0].replace(/[^\x20-\x7e\xa0-\xff]/g,""):"",it.size);ops.push(L.setTextRenderingMode(3));if(w>0)ops.push(L.setCharacterSqueeze(it.bw/w*100))}
+          if(it.ghost){const w=font.widthOfTextAtSize(lines[0],it.size);ops.push(L.setTextRenderingMode(3));if(w>0)ops.push(L.setCharacterSqueeze(it.bw/w*100))}
           enc.forEach((t,i)=>{const dx=it.center?-font.widthOfTextAtSize(lines[i],it.size)/2:0;ops.push(L.setTextMatrix(1,0,0,-1,X+dx,Y+it.size*(it.center?.35:.95+1.2*i)),L.showText(t))});ops.push(L.endText());
         }else{ // emojis y otros alfabetos: se dibujan como imagen
           const b=textBox(it),k=4,c=h("canvas",{width:Math.ceil((b.w+4)*k),height:Math.ceil((b.h+4)*k)}),g=c.getContext("2d");g.scale(k,k);g.font=it.size+"px "+FONT;g.fillStyle=it.color;

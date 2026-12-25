@@ -51,7 +51,7 @@ async function process(it,max){
   return c;
 }
 async function startCreator(scan){
-  C={list:[],scan,name:"",size:"a4",margin:0};show("creator");bars();drawCreator();await addImages(scan);
+  C={list:[],scan,name:"",size:"letter",margin:0};show("creator");bars();drawCreator();await addImages(scan);
 }
 async function addImages(cam){
   const files=await pickFiles("image/*",{camera:cam,multiple:!cam});if(!C||!files.length)return;
@@ -72,6 +72,7 @@ function drawCreator(){
 sortable($("#cgrid"),$("#creator .scroll"),()=>{C.list=[...$("#cgrid").children].map(c=>c._it);drawCreator()});
 
 async function openCrop(it){
+  $("#msg").classList.remove("show");
   await guard("Abriendo imagen…",async()=>{const c=await fileCanvas(it.file,1400);K={it,c,q:(it.quad||[[0,0],[1,0],[1,1],[0,1]]).map(p=>[...p]),look:it.look,rot:it.rot};show("crop");drawCrop()});
 }
 function drawCrop(){
@@ -95,7 +96,7 @@ async function applyCrop(){
 }
 async function makeSheet(){
   const n=h("input",{type:"text",value:C.name||(C.scan?"Escaneo ":"Imágenes ")+new Date().toLocaleDateString("es-CO").replace(/\//g,"-"),"aria-label":"Nombre"});
-  const ok=await sheet(h("h3",null,"Crear PDF"),h("label",null,"Nombre"),n,h("label",null,"Tamaño de página"),chips([["a4","A4"],["letter","Carta"],["img","Como la imagen"]],C.size,v=>C.size=v),h("label",null,"Margen"),chips([[0,"Sin margen"],[20,"Pequeño"],[42,"Amplio"]],C.margin,v=>C.margin=v),h("div",{class:"row"},act("Cancelar",null),act("Crear PDF",()=>n.value||"Imágenes","pri")));
+  const ok=await sheet(h("h3",null,"Crear PDF"),h("label",null,"Nombre"),n,h("label",null,"Tamaño de página"),chips([["letter","Carta"],["a4","A4"],["img","Como la imagen"]],C.size,v=>C.size=v),h("label",null,"Margen"),chips([[0,"Sin margen"],[20,"Pequeño"],[42,"Amplio"]],C.margin,v=>C.margin=v),h("div",{class:"row"},act("Cancelar",null),act("Crear PDF",()=>n.value||"Imágenes","pri")));
   if(ok==null)return;C.name=ok;
   const r=await guard("Creando PDF…",async say=>{
     const {PDFDocument}=await pdfLib(),doc=await PDFDocument.create();let i=0;

@@ -51,7 +51,9 @@ const screen=()=>document.body.dataset.screen;
 let sheetDone=null;
 function closeSheet(v){if(!$("#veil").classList.contains("open"))return;$("#veil").classList.remove("open");$("#sheet").replaceChildren();const d=sheetDone;sheetDone=null;d&&d(v)}
 function sheet(...kids){
-  closeSheet();$("#sheet").replaceChildren(...kids.flat().filter(Boolean));$("#sheet").scrollTop=0;$("#veil").classList.add("open");
+  closeSheet();$("#sheet").replaceChildren(...kids.flat().filter(Boolean));$("#sheet").scrollTop=0;const v=$("#veil");v.classList.add("open");
+  // El toque que abrió la hoja no debe contar también como toque dentro de ella
+  v.style.pointerEvents="none";clearTimeout(sheet.t);sheet.t=setTimeout(()=>v.style.pointerEvents="",320);
   return new Promise(r=>sheetDone=r);
 }
 $("#veil").addEventListener("click",e=>{if(e.target===$("#veil"))closeSheet()});

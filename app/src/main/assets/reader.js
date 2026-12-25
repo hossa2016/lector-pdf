@@ -69,7 +69,7 @@ async function render(p){
 }
 async function textLayer(p,page,vp){
   const tc=await page.getTextContent();
-  await lib.renderTextLayer({textContentSource:tc,container:p.tl,viewport:vp}).promise;markHits(p);
+  await lib.renderTextLayer({textContentSource:tc,container:p.tl,viewport:page.getViewport({scale:R.scale})}).promise;markHits(p);
   for(const a of await page.getAnnotations()){
     if(a.subtype!=="Link"||!(a.url||a.dest))continue;
     const q=vp.convertToViewportRectangle(a.rect),x=Math.min(q[0],q[2])/p.w*100,y=Math.min(q[1],q[3])/p.h*100;
@@ -107,7 +107,7 @@ function setScale(s,x=sc.clientWidth/2,y=sc.clientHeight/2,fit=false,a){
 }
 let pinch=null;
 const two=e=>{const r=sc.getBoundingClientRect(),[a,b]=e.touches;return{x:(a.clientX+b.clientX)/2-r.left,y:(a.clientY+b.clientY)/2-r.top,d:Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)||1}};
-sc.addEventListener("touchstart",e=>{if(!R||e.touches.length!==2)return;e.preventDefault();if(E)cancelStroke();const t=two(e);pinch={t0:t,t,a:anchorAt(t.x,t.y),ox:sc.scrollLeft+t.x,oy:sc.scrollTop+t.y,k:1}},{passive:false});
+sc.addEventListener("touchstart",e=>{if(E&&cur&&e.touches.length===1)e.preventDefault();if(!R||e.touches.length!==2)return;e.preventDefault();if(E)cancelStroke();const t=two(e);pinch={t0:t,t,a:anchorAt(t.x,t.y),ox:sc.scrollLeft+t.x,oy:sc.scrollTop+t.y,k:1}},{passive:false});
 sc.addEventListener("touchmove",e=>{if(!pinch||e.touches.length!==2)return;e.preventDefault();const t=pinch.t=two(e);
   const k=pinch.k=Math.min(6/R.scale,Math.max(.25/R.scale,t.d/pinch.t0.d));
   box.style.transform=`translate(${t.x-pinch.t0.x+pinch.ox*(1-k)}px,${t.y-pinch.t0.y+pinch.oy*(1-k)}px) scale(${k})`},{passive:false});

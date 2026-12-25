@@ -6,7 +6,7 @@ function shelfSave(){
   for(const [,d] of Object.entries(shelf).sort((a,b)=>a[1].t-b[1].t)){if(d.thumb){d.thumb="";if(store.set("shelf",shelf))return}}
 }
 function shelfPut(id,data){shelf[id]=Object.assign({page:1,marks:[],notes:{}},shelf[id],data,{t:Date.now()});shelfSave()}
-const paper=d=>h("span",{class:"paper"+(d.thumb?"":" none")},d.thumb&&h("img",{src:d.thumb,alt:""}));
+const paper=d=>h("span",{class:"paper"+(d.thumb?"":" none")},d.thumb?h("img",{src:d.thumb,alt:""}):icon("lock"));
 const kb=n=>n>1048576?(n/1048576).toFixed(1).replace(".",",")+" MB":Math.max(1,Math.round((n||0)/1024))+" KB";
 
 function drawHome(){

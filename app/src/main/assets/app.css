@@ -36,7 +36,7 @@ input[type=search],input[type=text],input[type=password],input[type=number],text
 .now .go{margin-top:14px;height:46px;padding:0 20px;border-radius:8px;font-weight:700;background:var(--mark);color:#0d2830}
 .paper{display:block;background:#fff;box-shadow:0 1px 1px rgba(4,24,31,.3),0 8px 18px -6px rgba(4,24,31,.45);width:100%;position:relative}
 .paper img{display:block;width:100%}
-.paper.none{aspect-ratio:.707}
+.paper.none{aspect-ratio:.707;display:grid;place-items:center;color:#7d9299}
 #quick{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:52px 10px 10px;max-width:780px;margin:0 auto;width:100%}
 #desk.blank+#quick{padding-top:18px}
 #quick button{display:flex;flex-direction:column;align-items:center;gap:7px;padding:10px 2px;font-size:13px;line-height:1.2;font-weight:600;border-radius:8px}
@@ -64,7 +64,7 @@ h2.title{line-height:44px}
 .bot,.acts{display:flex;background:var(--bar);border-top:1px solid var(--line);flex:none;z-index:3;padding:4px}
 .bot button,.acts button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:54px;font-size:12px;font-weight:600;border-radius:8px}
 .bot .pg{font:700 17px/1.2 Brico,sans-serif}
-.acts{overflow-x:auto}.acts button{min-width:66px}
+.acts{overflow-x:auto}.acts button{min-width:58px}
 .scroll{flex:1;overflow-y:auto}
 .tip{color:var(--mute);font-size:14px;padding:0 20px 20px;margin:0}
 
@@ -100,14 +100,15 @@ body.editing .page canvas{filter:none}body.editing .page{background:#fff}
 .textLayer ::selection{background:rgba(20,120,150,.3)}
 body.editing .textLayer,body.editing .lk,body.editing .noteb{display:none}
 svg.ov{position:absolute;inset:0;width:100%;height:100%;z-index:3;pointer-events:none;overflow:hidden;user-select:none;-webkit-user-select:none}
-body.editing svg.ov{pointer-events:auto}
+svg.ov.mul{mix-blend-mode:multiply}
+body.editing svg.ov:not(.mul){pointer-events:auto}
 body.editing.draws svg.ov{touch-action:none}
 body.editing:not(.draws) svg.ov .it{touch-action:none;cursor:move}
 .sel{fill:none;stroke:#0f7d99;stroke-width:1.2;stroke-dasharray:4 3;pointer-events:none;vector-effect:non-scaling-stroke}
 .hd{fill:#0f7d99;stroke:#fff;stroke-width:1.5;touch-action:none}
 #ebot{background:var(--bar);border-top:1px solid var(--line);z-index:3}
 #etools{display:flex;overflow-x:auto;padding:4px}
-#etools button{flex:1 0 58px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:54px;font-size:12px;font-weight:600}
+#etools button{flex:1 0 50px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:54px;font-size:11.5px;font-weight:600}
 #etools button.on span{background:linear-gradient(100deg,transparent 2%,var(--mark) 3% 96%,transparent 98%);color:#0d2830;padding:0 6px}
 #eopts{display:flex;gap:8px;align-items:center;padding:8px 12px 2px;min-height:52px;overflow-x:auto;font-size:14px;color:var(--mute)}
 .sw{width:34px;height:34px;border-radius:50%;border:2px solid var(--line);flex:none}
