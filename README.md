@@ -12,4 +12,4 @@ Lector y editor de PDF personal para Android. Se abre desde WhatsApp, Gmail, Dri
 
 La APK se compila sola con GitHub Actions en cada cambio. La versión de `main` queda en **Releases**; la de otras ramas, en los archivos de cada ejecución de **Actions**.
 
-Usa PDF.js (Mozilla, Apache 2.0), pdf-lib (MIT, versión de Cantoo), ML Kit (Google) y la fuente Bricolage Grotesque (OFL).
+Usa PDF.js (Mozilla, Apache 2.0), pdf-lib (MIT, versión de Cantoo), ML Kit (Google) y las fuentes Young Serif e Instrument Sans (OFL).

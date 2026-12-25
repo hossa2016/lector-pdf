@@ -4,7 +4,7 @@ let E=null,cur=null;
 const NS="http://www.w3.org/2000/svg";
 const s$=(t,a)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);return e};
 const FONT="Helvetica,Arimo,Arial,Roboto,sans-serif";
-const TOOLS=[["move","hand","Mover"],["hl","hl","Resaltar"],["pen","pen","Dibujar"],["text","text","Texto"],["sign","sign","Firmar"],["img","images","Imagen"],["cover","cover","Tapar"]];
+const TOOLS=[["move","Mover"],["hl","Resaltar"],["pen","Dibujar"],["text","Texto"],["sign","Firmar"],["img","Imagen"],["cover","Tapar"]];
 const PENC=["#0b2c8a","#111111","#c4161c","#12823b"],HLC=["#ffe14a","#8df08a","#7fdcff","#ffa6cf"];
 let uid=1;
 
@@ -12,14 +12,14 @@ async function startEdit(tool="hl"){
   try{await mayEdit(R.pdf)}catch(e){toast(e.nice||"No se puede editar",4000);return}
   sayStop();$("#find").classList.remove("open");getSelection().removeAllRanges();
   E={items:[],hist:[],fut:[],sel:null,dirty:false,tool,pen:PENC[0],penw:2,hl:HLC[0],hlw:16,tc:"#111111",ts:14};
-  document.body.classList.remove("calm");document.body.classList.add("editing");bars();
+  document.body.classList.remove("calm");document.body.classList.add("editing");
   for(let i=1;i<P.length;i++)if(P[i].cv)overlay(P[i]);
   setTool(tool);
 }
 async function leaveEdit(force){
   if(!E)return true;
   if(!force&&E.dirty&&!(await ask("¿Salir sin guardar?","Se perderán los cambios que hiciste en este PDF.","Salir sin guardar","bad")))return false;
-  E=null;cur=null;document.body.classList.remove("editing","draws");bars();P.forEach(p=>{if(p&&p.ov){p.ov.remove();p.hl.remove();p.ov=p.hl=null}});return true;
+  E=null;cur=null;document.body.classList.remove("editing","draws");P.forEach(p=>{if(p&&p.ov){p.ov.remove();p.hl.remove();p.ov=p.hl=null}});return true;
 }
 function setTool(t){
   if(t==="sign"){signSheet();return}
@@ -27,8 +27,23 @@ function setTool(t){
   E.tool=t;if(t!=="move")select(null);
   document.body.classList.toggle("draws",t==="hl"||t==="pen"||t==="cover");drawTools();
 }
+/* Herramientas dibujadas como objetos; la punta toma el color elegido */
+const ART={
+  move:'<circle cx="22" cy="25" r="18" fill="#fff"/><path d="M22 14v22M11 25h22M22 14l-3 3M22 14l3 3M22 36l-3-3M22 36l3-3M11 25l3-3M11 25l3 3M33 25l-3-3M33 25l-3 3" fill="none" class="dl" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/><rect x="16" y="43" width="12" height="21" class="s"/>',
+  hl:'<path d="M15 22V11l14-6v17z" class="t"/><path d="M12 32l2-10h16l2 10z" class="d"/><rect x="9" y="31" width="26" height="34" rx="3" fill="#fff"/><rect x="9" y="42" width="26" height="6" class="t"/>',
+  pen:'<path d="M22 3l3 9h-6z" class="t"/><path d="M19 12h6l5 16H14z" fill="#f3d3a5"/><rect x="14" y="28" width="16" height="37" class="t"/><path d="M19.500 28v37M24.500 28v37" stroke="#fff" stroke-opacity=".35" stroke-width="1.500"/>',
+  text:'<rect x="6" y="10" width="32" height="32" rx="5" fill="#fff"/><path d="M14 22v-4h16v4M22 18v17M18 35h8" fill="none" class="dl" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><rect x="13" y="42" width="18" height="22" class="s"/>',
+  sign:'<path d="M22 3l9 20-4 11H17l-4-11z" fill="#ffc23d"/><path d="M22 6v14" class="dl" stroke-width="1.800"/><circle cx="22" cy="22" r="2.600" class="d"/><rect x="13" y="33" width="18" height="32" rx="2" fill="#fff"/><rect x="13" y="39" width="18" height="3" fill="#ffc23d"/>',
+  img:'<rect x="5" y="9" width="34" height="42" rx="2" fill="#fff"/><rect x="9" y="13" width="26" height="24" fill="#7fc4f7"/><circle cx="28" cy="20" r="3.500" fill="#ffc23d"/><path d="M9 37l9-12 7 8 4-4 6 8z" fill="#2f9e78"/>',
+  cover:'<path d="M7 12h30v26l-9 9H7z" fill="#fff"/><path d="M37 38h-9v9z" class="s"/><path d="M12 20h17M12 27h13" class="sl" stroke-width="3" stroke-linecap="round"/>'};
+function paintTools(){
+  const box=$("#etools");
+  if(!box.childElementCount)box.append(...TOOLS.map(([k,l])=>{const a=s$("svg",{viewBox:"0 0 44 64",class:"art","aria-hidden":"true"});a.innerHTML=ART[k];
+    const b=h("button",{on:{click:()=>setTool(k)}},h("span",{class:"well"},a),h("span",{class:"lb"},l));b.dataset.k=k;return b}));
+  for(const b of box.children){const on=b.dataset.k===E.tool;b.classList.toggle("on",on);b.setAttribute("aria-pressed",on);b.style.setProperty("--tip",b.dataset.k==="hl"?E.hl:E.pen)}
+}
 function drawTools(){
-  $("#etools").replaceChildren(...TOOLS.map(([k,ic,l])=>{const b=ibtn(ic,l,()=>setTool(k));b.classList.toggle("on",k===E.tool);b.setAttribute("aria-pressed",k===E.tool);return b}));
+  paintTools();
   $("#eundo").disabled=!E.hist.length;$("#eredo").disabled=!E.fut.length;$("#esave").disabled=!E.items.length;
   const o=$("#eopts"),it=E.items.find(x=>x.id===E.sel);
   const sw=(list,key,fn)=>list.map(c=>h("button",{class:"sw"+((fn?it.color:E[key])===c?" on":""),style:"background:"+c,"aria-label":"Color "+c,on:{click:()=>{if(fn)fn(c);else E[key]=c;drawTools()}}}));
@@ -39,7 +54,7 @@ function drawTools(){
   else if(E.tool==="cover")o.replaceChildren("Arrastra para tapar. Lo tapado sigue dentro del archivo: no sirve para ocultar datos privados.");
   else if(it){
     const kids=[];
-    if(it.type==="text")kids.push(h("button",{class:"b",on:{click:()=>textSheet(it)}},"Cambiar texto"));
+    if(it.type==="text")kids.push(h("button",{class:"b",on:{click:()=>textSheet(it)}},"Editar"));
     if(it.type==="text"||it.type==="stroke")kids.push(...sw(it.mul?HLC:PENC,"",c=>edit(()=>{replace(it.id,{color:c})})));
     kids.push(h("button",{class:"b bad",on:{click:()=>edit(()=>{E.items=E.items.filter(x=>x.id!==it.id);E.sel=null})}},"Borrar"));o.replaceChildren(...kids);
   }else o.replaceChildren(E.items.length?"Toca algo que hayas añadido para moverlo, cambiar su tamaño o borrarlo.":"Elige una herramienta. Con dos dedos mueves y acercas la hoja.");

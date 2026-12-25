@@ -76,17 +76,18 @@ async function openCrop(it){
   await guard("Abriendo imagen…",async()=>{const c=await fileCanvas(it.file,1400);K={it,c,q:(it.quad||[[0,0],[1,0],[1,1],[0,1]]).map(p=>[...p]),look:it.look,rot:it.rot};show("crop");drawCrop()});
 }
 function drawCrop(){
+  // La barra de abajo se llena primero: su altura decide cuánto espacio queda para la imagen
+  $("#kacts").replaceChildren(h("div",{style:"width:100%;padding:6px 8px"},chips([["photo","Original"],["doc","Documento"],["bw","Blanco y negro"],["gray","Grises"]],K.look,v=>{K.look=v}),
+    h("div",{style:"display:flex;gap:4px;margin-top:6px"},ibtn("crop","Detectar hoja",()=>{const q=findSheet(K.c);if(q){K.q=q;up()}else toast("No se detectó una hoja. Mueve las esquinas a mano.",3500)}),ibtn("full","Imagen completa",()=>{K.q=[[0,0],[1,0],[1,1],[0,1]];up()}),
+      ibtn("rotate","Girar "+K.rot+"°",e=>{K.rot=(K.rot+90)%360;e.currentTarget.lastChild.textContent="Girar "+K.rot+"°"}),ibtn("trash","Quitar",()=>{C.list=C.list.filter(x=>x!==K.it);K=null;show("creator");drawCreator()}))));
   const st=$("#kstage"),W=st.clientWidth-48,H=st.clientHeight-48,k=Math.min(W/K.c.width,H/K.c.height),w=K.c.width*k,hh=K.c.height*k,L=(st.clientWidth-w)/2,T=(st.clientHeight-hh)/2;
   const css=`left:${L}px;top:${T}px;width:${w}px;height:${hh}px`;K.c.style.cssText=css;
-  const sv=s$("svg",{viewBox:`0 0 ${w} ${hh}`,style:css}),pl=s$("path",{fill:"rgba(4,20,26,.6)","fill-rule":"evenodd"}),ln=s$("path",{fill:"none",stroke:"#ffd84a","stroke-width":2}),cs=K.q.map(()=>s$("circle",{r:13,fill:"#ffd84a",stroke:"#0d2830","stroke-width":2}));
+  const sv=s$("svg",{viewBox:`0 0 ${w} ${hh}`,style:css}),pl=s$("path",{fill:"rgba(4,20,26,.6)","fill-rule":"evenodd"}),ln=s$("path",{fill:"none",stroke:"#ffd84a","stroke-width":2}),cs=K.q.map(()=>s$("circle",{r:13,fill:"#ffd84a",stroke:"#1a1a1a","stroke-width":2}));
   const up=()=>{const d="M"+K.q.map(p=>p[0]*w+" "+p[1]*hh).join("L")+"Z";pl.setAttribute("d",`M0 0H${w}V${hh}H0Z`+d);ln.setAttribute("d",d);cs.forEach((c,i)=>{c.setAttribute("cx",K.q[i][0]*w);c.setAttribute("cy",K.q[i][1]*hh)})};up();
   sv.append(pl,ln,...cs);st.replaceChildren(K.c,sv);
   st.onpointerdown=e=>{const r=sv.getBoundingClientRect(),X=v=>v.clientX-r.left,Y=v=>v.clientY-r.top;let b=0,bd=1e9;K.q.forEach((p,i)=>{const d=Math.hypot(p[0]*w-X(e),p[1]*hh-Y(e));if(d<bd){bd=d;b=i}});if(bd>60)return;
     const ox=K.q[b][0]*w-X(e),oy=K.q[b][1]*hh-Y(e);st.setPointerCapture(e.pointerId);
     st.onpointermove=v=>{K.q[b]=[Math.min(1,Math.max(0,(X(v)+ox)/w)),Math.min(1,Math.max(0,(Y(v)+oy)/hh))];up()};st.onpointerup=st.onpointercancel=()=>{st.onpointermove=null}};
-  $("#kacts").replaceChildren(h("div",{style:"width:100%;padding:6px 8px"},chips([["photo","Original"],["doc","Documento"],["bw","Blanco y negro"],["gray","Grises"]],K.look,v=>{K.look=v}),
-    h("div",{style:"display:flex;gap:4px;margin-top:6px"},ibtn("crop","Detectar hoja",()=>{const q=findSheet(K.c);if(q){K.q=q;up()}else toast("No se detectó una hoja. Mueve las esquinas a mano.",3500)}),ibtn("full","Imagen completa",()=>{K.q=[[0,0],[1,0],[1,1],[0,1]];up()}),
-      ibtn("rotate","Girar "+K.rot+"°",e=>{K.rot=(K.rot+90)%360;e.currentTarget.lastChild.textContent="Girar "+K.rot+"°"}),ibtn("trash","Quitar",()=>{C.list=C.list.filter(x=>x!==K.it);K=null;show("creator");drawCreator()}))));
 }
 async function applyCrop(){
   const k=K,full=k.q.every((p,i)=>p[0]===[0,1,1,0][i]&&p[1]===[0,0,1,1][i]);

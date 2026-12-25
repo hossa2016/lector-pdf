@@ -1,6 +1,6 @@
 "use strict";
 function moreMenu(){
-  menu(baseName(R.name),[
+  menu(title(R.name),[
     ["pages","Organizar páginas",startOrganize,"Mover, girar, borrar, extraer o unir con otro PDF"],
     ["note","Nota en esta página",()=>editNote(R.cur)],
     ["ocr","Reconocer texto",ocrMenu,"Para PDF escaneados o fotos"],

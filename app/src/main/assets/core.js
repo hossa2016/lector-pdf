@@ -142,7 +142,8 @@ async function drawPage(pdf,n,max,rot=0){
   const c=h("canvas",{width:Math.max(1,Math.round(vp.width)),height:Math.max(1,Math.round(vp.height))});
   await page.render({canvasContext:c.getContext("2d"),viewport:vp}).promise;return c;
 }
-const toBlob=(c,type="image/jpeg",q=.86)=>new Promise((ok,no)=>c.toBlob(b=>b?ok(b):no(nice("No se pudo procesar la imagen")),type,q));
+/* Se usa toDataURL porque toBlob puede esperar varios segundos a que el navegador esté desocupado */
+const toBlob=async(c,type="image/jpeg",q=.86)=>{const u=c.toDataURL(type,q);if(!u.startsWith("data:"+type))throw nice("No se pudo procesar la imagen");return(await fetch(u)).blob()};
 const blobBytes=async b=>new Uint8Array(await b.arrayBuffer());
 
 /* Guarda un PDF nuevo, lo pone en el estante y ofrece qué hacer con él */
@@ -155,7 +156,7 @@ async function deliver(bytes,name,note){
 }
 function delivered(r){
   if(!r)return;
-  sheet(h("h3",null,r.name),h("p",null,(r.note?r.note+" ":"")+"Está en tu estante. Guárdalo en el teléfono para tener una copia fuera de la app."),
+  sheet(h("h3",null,title(r.name)),h("p",null,(r.note?r.note+" ":"")+"Está en tu estante. Guárdalo en el teléfono para tener una copia fuera de la app."),
     h("div",{class:"row"},act("Abrir",()=>{setTimeout(()=>openDoc(r.id,r.name,r.size),0)},"pri"),
       h("button",{class:"b",on:{click:()=>host.saveAs(r.id)}},icon("save"),"Guardar en el teléfono"),h("button",{class:"b",on:{click:()=>host.share(r.id)}},icon("share"),"Compartir")));
 }

@@ -11,7 +11,7 @@ function hex(hh,s,l){s/=100;l/=100;const a=s*Math.min(l,1-l),f=n=>{const k=(n+hh
 function bars(){
   if(!AN)return;const dark=document.documentElement.dataset.theme==="dark",st=document.documentElement.style,v=+(st.getPropertyValue("--h")||205),k=+(st.getPropertyValue("--k")||225);
   if(screen()==="home"){AN.bars(dark?hex(k,44,17):hex(v,78,80),!dark,dark?hex(k,30,9):hex(k,45,96),!dark);return}
-  const c=screen()==="reader"&&!document.body.classList.contains("editing")?(dark?hex(k,28,9):hex(v,72,85)):dark?"#142a32":"#ffffff";AN.bars(c,!dark,c,!dark);
+  const c=dark?hex(k,28,9):hex(v,72,85);AN.bars(c,!dark,c,!dark);
 }
 function applyMode(){document.body.classList.toggle("sepia",mode===1);document.body.classList.toggle("night",mode===2)}
 applyMode();
