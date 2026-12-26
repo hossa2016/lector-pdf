@@ -1,8 +1,13 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M36,30h28l10,10v38a2,2 0 0,1 -2,2H36a2,2 0 0,1 -2,-2V32a2,2 0 0,1 2,-2z"/>
-    <path android:fillColor="#FFFFFF" android:pathData="M40,26h26l10,10v40a2,2 0 0,1 -2,2H40a2,2 0 0,1 -2,-2V28a2,2 0 0,1 2,-2z"/>
-    <path android:fillColor="#C9CED6" android:pathData="M66,26v8a2,2 0 0,0 2,2h8z"/>
-    <path android:fillColor="#C9CED6" android:pathData="M44,42h26v3H44zM44,49h26v3H44zM44,56h18v3H44z"/>
-    <path android:fillColor="#2F6BFF" android:pathData="M44,64h18a2,2 0 0,1 2,2v6a2,2 0 0,1 -2,2H44a2,2 0 0,1 -2,-2v-6a2,2 0 0,1 2,-2z"/>
+    <group android:pivotX="54" android:pivotY="54" android:rotation="32" android:scaleX="0.86" android:scaleY="0.86" android:translateX="1.5" android:translateY="0.5">
+        <!-- Una hoja que termina en punta de pluma; la ranura y el renglón son huecos reales -->
+        <path android:fillType="evenOdd" android:pathData="M41,24H59L72,37V57C72,65.499 63.973,72.215 55.5,85.57V63.77A5,5 0 1 0 52.5,63.77V85.57C44.027,72.215 36,65.499 36,57V29A5,5 0 0 1 41,24ZM43.5,40.7H56.5A1.8,1.8 0 0 1 56.5,44.3H43.5A1.8,1.8 0 0 1 43.5,40.7Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="54" android:startY="24" android:endX="54" android:endY="88" android:startColor="#4DE3FF" android:endColor="#9A5BFF"/>
+            </aapt:attr>
+        </path>
+        <path android:fillColor="#FF5FA8" android:pathData="M59,24L72,37H63A4,4 0 0 1 59,33Z"/>
+    </group>
 </vector>
