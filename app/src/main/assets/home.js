@@ -107,4 +107,4 @@ async function pickPdf(){
 }
 document.querySelectorAll(".shelfbar .tab").forEach(b=>b.onclick=()=>{shelfTab=b.dataset.tab;drawHome()});
 $("#filter").oninput=drawHome;
-function goHome(){closeReader();show("home");drawHome();bars()}
+function goHome(){closeReader();$("#msg").classList.remove("show");show("home");drawHome();bars()}

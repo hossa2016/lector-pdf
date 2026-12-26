@@ -74,7 +74,7 @@ function closeSheet(v){
   const d=sheetDone,b=sheet.back;sheetDone=null;sheet.back=null;if(b&&b.isConnected&&!sheet.swap)b.focus({preventScroll:true});d&&d(v);later();
 }
 function sheet(...kids){
-  const from=sheetOpen()?sheet.back:document.activeElement;sheet.swap=true;closeSheet();sheet.swap=false;
+  const from=sheetOpen()?sheet.back:document.activeElement;$("#msg").classList.remove("show");sheet.swap=true;closeSheet();sheet.swap=false;
   const s=$("#sheet"),v=$("#veil"),t=kids.flat().filter(Boolean);s.replaceChildren(...t);s.scrollTop=0;v.classList.add("open");sheet.at=performance.now();sheet.dirty=false;sheet.back=from;
   const hd=s.querySelector("h3");if(hd){hd.id="sheett";s.setAttribute("aria-labelledby","sheett");s.removeAttribute("aria-label")}else{s.removeAttribute("aria-labelledby");s.setAttribute("aria-label","Opciones")}
   document.querySelectorAll(".screen").forEach(x=>x.inert=true);s.focus({preventScroll:true});

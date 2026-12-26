@@ -228,7 +228,7 @@ body.calm #say.open{margin:-64px 12px 12px}
 .sigs{display:flex;gap:10px;overflow-x:auto;padding:4px 0}
 .sigs button{flex:none;background:#fff;border:1px solid var(--line);border-radius:14px;padding:6px}
 .sigs img{height:52px;display:block}
-.tabs{display:flex;gap:16px;overflow-x:auto;margin-bottom:14px}
+.tabs{display:flex;flex-wrap:wrap;gap:2px 16px;margin-bottom:14px}
 .tabs .tab{font-size:17px;flex:none}
 .thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:14px}
 .thumbs button{font-size:13px;font-weight:600}
