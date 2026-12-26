@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; form-action 'none'; object-src 'none'; base-uri 'none'">
 <title>Lector PDF</title>
 <link rel="stylesheet" href="app.css">
 </head>
@@ -11,6 +11,7 @@
 
 <section id="home" class="screen">
   <div id="wash" aria-hidden="true"></div>
+  <button class="ib" id="happ" aria-label="Copia de seguridad y acerca de"></button>
   <div id="desk"></div>
   <div class="wall">
     <div class="shelfbar">
@@ -72,11 +73,13 @@
   <footer class="acts" id="oacts"></footer>
 </section>
 
-<div id="veil"><div id="sheet" role="dialog" aria-modal="true"></div></div>
-<div id="busy" role="status"><i></i><span id="busyt"></span></div>
+<div id="veil"><div id="sheet" role="dialog" aria-modal="true" tabindex="-1"></div></div>
+<div id="busy" role="status"><i></i><span id="busyt"></span><button class="b" id="bcancel">Cancelar</button></div>
 <div class="msg" id="msg" role="status"></div>
 
+<script src="check.js"></script>
 <script src="pdf.min.js"></script>
+<script src="pdfops.js"></script>
 <script src="core.js"></script>
 <script src="home.js"></script>
 <script src="reader.js"></script>

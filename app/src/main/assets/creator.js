@@ -1,15 +1,20 @@
 "use strict";
 /* Imágenes a PDF y escáner. Cada imagen: {file, quad:[4 esquinas 0..1]|null, rot, look} */
 let C=null,K=null;
+/* Las fotos y sus ajustes quedan como borrador hasta crear el PDF */
+function draftShots(){clearTimeout(draftShots.t);draftShots.t=setTimeout(()=>{if(!C)return;C.list.length?idb.set("drafts","creator",{t:Date.now(),scan:C.scan,name:C.name,size:C.size,margin:C.margin,list:C.list.map(({file,quad,rot,look})=>({file,quad,rot,look}))}):idb.del("drafts","creator")},300)}
 async function fileCanvas(file,max){
   let bmp;try{bmp=await createImageBitmap(file,{imageOrientation:"from-image"})}catch(e){
-    bmp=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>no(nice("No se pudo leer «"+file.name+"». Prueba con JPG o PNG."));i.src=URL.createObjectURL(file)})}
+    bmp=await new Promise((ok,no)=>{const i=new Image();const u=i.src=URL.createObjectURL(file);i.onload=()=>{URL.revokeObjectURL(u);ok(i)};i.onerror=()=>no(nice("No se pudo leer «"+file.name+"». Prueba con JPG o PNG."))})}
   const w=bmp.width,hh=bmp.height,k=Math.min(1,max/Math.max(w,hh)),c=h("canvas",{width:Math.max(1,Math.round(w*k)),height:Math.max(1,Math.round(hh*k))});
-  const g=c.getContext("2d",{willReadFrequently:true});g.imageSmoothingQuality="high";g.drawImage(bmp,0,0,c.width,c.height);bmp.close&&bmp.close();return c;
+  const g=c.getContext("2d",{willReadFrequently:true});g.imageSmoothingQuality="high";g.drawImage(bmp,0,0,c.width,c.height);bmp.close&&bmp.close();c._big=Math.max(w,hh);return c;
 }
-/* Endereza el cuadrilátero q (en píxeles) a un rectángulo */
-function warp(src,q){
-  const D=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),W=Math.max(8,Math.round(Math.max(D(q[0],q[1]),D(q[3],q[2])))),H=Math.max(8,Math.round(Math.max(D(q[0],q[3]),D(q[1],q[2]))));
+/* Endereza el cuadrilátero q (en píxeles) a un rectángulo. Con mucha perspectiva los lados medidos engañan:
+   si la forma se acerca a la de una hoja, se usa la proporción real (ratio) */
+function warp(src,q,ratio){
+  const D=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),W=Math.max(8,Math.round(Math.max(D(q[0],q[1]),D(q[3],q[2]))));let H=Math.max(8,Math.round(Math.max(D(q[0],q[3]),D(q[1],q[2]))));
+  const far=(a,b)=>Math.min(a,b)/Math.max(a,b)<.9;
+  if(ratio&&(far(D(q[0],q[1]),D(q[3],q[2]))||far(D(q[0],q[3]),D(q[1],q[2])))){const t=H>=W?ratio:1/ratio;if(Math.abs(H/W/t-1)<.3)H=Math.round(W*t)}
   const [[x0,y0],[x1,y1],[x2,y2],[x3,y3]]=q,dx1=x1-x2,dx2=x3-x2,sx=x0-x1+x2-x3,dy1=y1-y2,dy2=y3-y2,sy=y0-y1+y2-y3,z=dx1*dy2-dx2*dy1;
   const g=(sx*dy2-dx2*sy)/z,k=(dx1*sy-sx*dy1)/z,a=x1-x0+g*x1,b=x3-x0+k*x3,d=y1-y0+g*y1,e=y3-y0+k*y3;
   const sw=src.width,sh=src.height,s=src.getContext("2d").getImageData(0,0,sw,sh).data,out=h("canvas",{width:W,height:H}),oc=out.getContext("2d",{willReadFrequently:true}),im=oc.createImageData(W,H),o=im.data;
@@ -38,56 +43,78 @@ function findSheet(c){
   for(let i=0;i<N;i++){l[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;H[l[i]]++;sum+=l[i]}
   let wb=0,sb=0,best=0,th=128;for(let t=0;t<256;t++){wb+=H[t];if(!wb||wb===N)continue;sb+=t*H[t];const q=wb*(N-wb)*(sb/wb-(sum-sb)/(N-wb))**2;if(q>best){best=q;th=t}}
   const seen=new Uint8Array(N);let top=null;
-  for(let i=0;i<N;i++){if(seen[i]||l[i]<=th)continue;const st=[i];seen[i]=1;let n=0,a=[1e9],b=[-1e9],e=[-1e9],f=[1e9];
-    while(st.length){const p=st.pop(),x=p%w,y=p/w|0;n++;if(x+y<a[0])a=[x+y,x,y];if(x-y>b[0])b=[x-y,x,y];if(x+y>e[0])e=[x+y,x,y];if(x-y<f[0])f=[x-y,x,y];
+  for(let i=0;i<N;i++){if(seen[i]||l[i]<=th)continue;const st=[i];seen[i]=1;let n=0,a=[1e9],b=[-1e9],e=[-1e9],f=[1e9],t=[1e9],r=[-1e9],m=[-1e9],o=[1e9];
+    while(st.length){const p=st.pop(),x=p%w,y=p/w|0;n++;if(x+y<a[0])a=[x+y,x,y];if(x-y>b[0])b=[x-y,x,y];if(x+y>e[0])e=[x+y,x,y];if(x-y<f[0])f=[x-y,x,y];if(y<t[0])t=[y,x,y];if(x>r[0])r=[x,x,y];if(y>m[0])m=[y,x,y];if(x<o[0])o=[x,x,y];
       for(const[q,ok]of[[p-1,x>0],[p+1,x<w-1],[p-w,y>0],[p+w,y<hh-1]])if(ok&&!seen[q]&&l[q]>th){seen[q]=1;st.push(q)}}
-    if(!top||n>top.n)top={n,q:[a,b,e,f].map(z=>[z[1],z[2]])}}
-  if(!top)return null;const q=top.q;let A=0;for(let i=0;i<4;i++){const u=q[i],v=q[(i+1)%4];A+=u[0]*v[1]-v[0]*u[1]}A=Math.abs(A/2);
+    if(!top||n>top.n)top={n,q:[a,b,e,f].map(z=>[z[1],z[2]]),r:[t,r,m,o].map(z=>[z[1],z[2]])}}
+  if(!top)return null;const area=q=>{let A=0;for(let i=0;i<4;i++){const u=q[i],v=q[(i+1)%4];A+=u[0]*v[1]-v[0]*u[1]}return Math.abs(A/2)};
+  // Con la hoja muy girada las esquinas son los puntos más altos, bajos y laterales
+  let q=top.q,A=area(q);const A2=area(top.r);if(A2>A*1.04){const s=top.r.reduce((b,p,i)=>p[0]+p[1]<top.r[b][0]+top.r[b][1]?i:b,0);q=[0,1,2,3].map(i=>top.r[(s+i)%4]);A=A2}
   if(A<N*.18||A>N*.96||top.n/A<.72||top.n/A>1.15)return null;return q.map(([x,y])=>[Math.min(1,Math.max(0,x/(w-1))),Math.min(1,Math.max(0,y/(hh-1)))]);
 }
 async function process(it,max){
-  let c=await fileCanvas(it.file,max);if(it.quad)c=warp(c,it.quad.map(([x,y])=>[x*c.width,y*c.height]));c=look(c,it.look);
+  // Se carga la foto tan grande como haga falta para que la hoja ya recortada llegue a max
+  let k=1;if(it.quad&&max>800){const[a,b,e,f]=it.quad,D=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]);k=Math.max(.2,Math.min(1,Math.max(D(a,b),D(f,e),D(a,f),D(b,e))))}
+  let c=await fileCanvas(it.file,Math.min(5200,max/k));if(it.quad)c=warp(c,it.quad.map(([x,y])=>[x*c.width,y*c.height]),C&&C.size==="a4"?1.4142:C&&C.size==="letter"?1.2941:0);c=look(c,it.look);
   if(it.rot){const s=it.rot%180!==0,o=h("canvas",{width:s?c.height:c.width,height:s?c.width:c.height}),g=o.getContext("2d");g.translate(o.width/2,o.height/2);g.rotate(it.rot*Math.PI/180);g.drawImage(c,-c.width/2,-c.height/2);c=o}
   return c;
 }
 async function startCreator(scan){
   C={list:[],scan,name:"",size:"letter",margin:0};show("creator");bars();drawCreator();await addImages(scan);
 }
+async function resumeCreator(d){
+  C={list:[],scan:d.scan,name:d.name,size:d.size,margin:d.margin};show("creator");bars();drawCreator();
+  await guard("Recuperando las fotos…",async say=>{let n=0;for(const x of d.list){await say(`Recuperando foto ${++n} de ${d.list.length}…`);try{const it={...x};it.pv=await process(it,420);C.list.push(it)}catch(e){console.error(e)}}});
+  drawCreator();
+}
 async function addImages(cam){
-  const files=await pickFiles("image/*",{camera:cam,multiple:!cam});if(!C||!files.length)return;
+  const files=await pickFiles("image/*",{camera:cam,multiple:!cam});if(C&&files.length)await takeImages(files,cam);
+}
+async function takeImages(files,cam){
+  let last=null;
   await guard("Preparando imágenes…",async say=>{let n=0,bad=0;
     for(const file of files){if(files.length>1)await say(`Preparando imagen ${++n} de ${files.length}…`);
       const it={file,quad:null,rot:0,look:cam?"doc":"photo"};
-      try{if(cam)it.quad=findSheet(await fileCanvas(file,700));it.pv=await process(it,420);C.list.push(it)}catch(e){console.error(e);bad++}}
-    if(bad)toast(bad===1?"Una imagen no se pudo leer":bad+" imágenes no se pudieron leer",4000)});
+      try{if(cam)it.quad=findSheet(await fileCanvas(file,700));it.pv=await process(it,420);C.list.push(it);last=it}catch(e){console.error(e);bad++}}
+    if(bad)toast(bad===1?"Una imagen no se pudo leer":bad+" imágenes no se pudieron leer",4000)},"",true);
   drawCreator();
-  if(cam&&files.length)toast(C.list.at(-1)?.quad?"Hoja detectada y recortada. Tócala para ajustarla.":"No se detectó el borde de la hoja. Toca la foto para recortarla.",4000);
+  if(cam&&last)toast(last.quad?"Hoja detectada y recortada. Tócala para ajustarla.":"No se detectó el borde de la hoja. Toca la foto para recortarla.",4000);
 }
+function dropImage(it){const old=C.list;C.list=old.filter(x=>x!==it);drawCreator();toast("Imagen quitada",7000,["Deshacer",()=>{if(C){C.list=old;drawCreator()}}])}
 function drawCreator(){
   $("#cmake").disabled=!C.list.length;
   $("#cgrid").replaceChildren(...C.list.map((it,i)=>{const c=h("div",{class:"cell"},h("button",{class:"face","aria-label":"Ajustar imagen "+(i+1),on:{click:()=>openCrop(it)}},it.pv),h("div",{class:"cap"},h("span",{class:"n"},i+1),h("span",{class:"grip","aria-label":"Arrastrar para ordenar"},icon("grip"))));c._it=it;return c}));
-  $("#ctip").textContent=C.list.length?"Toca una imagen para recortarla, girarla o mejorarla. Arrastra los puntos para cambiar el orden.":"Añade fotos de tu galería o toma una con la cámara. Cada imagen será una página.";
-  $("#cacts").replaceChildren(ibtn("images","Galería",()=>addImages(false)),ibtn("cam","Cámara",()=>addImages(true)));
+  $("#ctip").textContent=C.list.length?"Toca una imagen para recortarla, girarla, mejorarla o cambiarla de lugar. También puedes ordenar arrastrando los puntos.":"Añade fotos de tu galería o toma una con la cámara. Cada imagen será una página.";
+  $("#cacts").replaceChildren(ibtn("images","Galería",()=>addImages(false)),ibtn("cam","Cámara",()=>addImages(true)));draftShots();
 }
 sortable($("#cgrid"),$("#creator .scroll"),()=>{C.list=[...$("#cgrid").children].map(c=>c._it);drawCreator()});
 
+/* K.q está en la foto sin girar; en pantalla se ve girada. to/of pasan un punto de una a otra */
+const to=(r,[x,y])=>r===90?[1-y,x]:r===180?[1-x,1-y]:r===270?[y,1-x]:[x,y];
+const of=(r,p)=>to((360-r)%360,p);
 async function openCrop(it){
   $("#msg").classList.remove("show");
-  await guard("Abriendo imagen…",async()=>{const c=await fileCanvas(it.file,1400);K={it,c,q:(it.quad||[[0,0],[1,0],[1,1],[0,1]]).map(p=>[...p]),look:it.look,rot:it.rot};show("crop");drawCrop()});
+  await guard("Abriendo imagen…",async()=>{const c=await fileCanvas(it.file,1400);K={it,src:c,q:(it.quad||[[0,0],[1,0],[1,1],[0,1]]).map(p=>[...p]),look:it.look,rot:it.rot};show("crop");viewCrop()});
+}
+/* Prepara lo que se ve: la foto con el filtro y el giro elegidos */
+function viewCrop(){
+  const s=K.src,c=h("canvas",{width:s.width,height:s.height});c.getContext("2d",{willReadFrequently:true}).drawImage(s,0,0);look(c,K.look);
+  const t=K.rot%180!==0,v=K.c=h("canvas",{width:t?s.height:s.width,height:t?s.width:s.height}),g=v.getContext("2d");g.translate(v.width/2,v.height/2);g.rotate(K.rot*Math.PI/180);g.drawImage(c,-c.width/2,-c.height/2);drawCrop();
 }
 function drawCrop(){
-  // La barra de abajo se llena primero: su altura decide cuánto espacio queda para la imagen
-  $("#kacts").replaceChildren(h("div",{style:"width:100%;padding:6px 8px"},chips([["photo","Original"],["doc","Documento"],["bw","Blanco y negro"],["gray","Grises"]],K.look,v=>{K.look=v}),
-    h("div",{style:"display:flex;gap:4px;margin-top:6px"},ibtn("crop","Detectar hoja",()=>{const q=findSheet(K.c);if(q){K.q=q;up()}else toast("No se detectó una hoja. Mueve las esquinas a mano.",3500)}),ibtn("full","Imagen completa",()=>{K.q=[[0,0],[1,0],[1,1],[0,1]];up()}),
-      ibtn("rotate","Girar "+K.rot+"°",e=>{K.rot=(K.rot+90)%360;e.currentTarget.lastChild.textContent="Girar "+K.rot+"°"}),ibtn("trash","Quitar",()=>{C.list=C.list.filter(x=>x!==K.it);K=null;show("creator");drawCreator()}))));
-  const st=$("#kstage"),W=st.clientWidth-48,H=st.clientHeight-48,k=Math.min(W/K.c.width,H/K.c.height),w=K.c.width*k,hh=K.c.height*k,L=(st.clientWidth-w)/2,T=(st.clientHeight-hh)/2;
+  // Los botones se llenan primero: su tamaño decide cuánto espacio queda para la imagen
+  $("#kacts").replaceChildren(h("div",{class:"kbox"},chips([["photo","Original"],["doc","Documento"],["bw","Blanco y negro"],["gray","Grises"]],K.look,v=>{K.look=v;viewCrop()}),
+    h("div",{class:"krow"},ibtn("crop","Detectar hoja",()=>{const q=findSheet(K.src);if(q){K.q=q;up()}else toast("No se detectó una hoja. Mueve las esquinas a mano.",3500)}),ibtn("full","Imagen completa",()=>{K.q=[[0,0],[1,0],[1,1],[0,1]];up()}),
+      ibtn("rotate","Girar",()=>{K.rot=(K.rot+90)%360;viewCrop()}),C.list.length>1&&ibtn("list","Mover a…",async()=>{const n=C.list.length,it=K.it,v=await askText("Mover imagen",`¿En qué posición la quieres? (1 a ${n})`,"","Mover","number",x=>+x>=1&&+x<=n?"":`Escribe un número de 1 a ${n}`);if(v&&C){C.list=C.list.filter(x=>x!==it);C.list.splice(v-1,0,it);toast("Ahora es la "+v);draftShots()}}),
+      ibtn("trash","Quitar",()=>{const it=K.it;K=null;show("creator");dropImage(it)}))));
+  const st=$("#kstage"),W=Math.max(40,st.clientWidth-48),H=Math.max(40,st.clientHeight-48),k=Math.min(W/K.c.width,H/K.c.height),w=K.c.width*k,hh=K.c.height*k,L=(st.clientWidth-w)/2,T=(st.clientHeight-hh)/2;
   const css=`left:${L}px;top:${T}px;width:${w}px;height:${hh}px`;K.c.style.cssText=css;
-  const sv=s$("svg",{viewBox:`0 0 ${w} ${hh}`,style:css}),pl=s$("path",{fill:"rgba(4,20,26,.6)","fill-rule":"evenodd"}),ln=s$("path",{fill:"none",stroke:"#ffd84a","stroke-width":2}),cs=K.q.map(()=>s$("circle",{r:13,fill:"#ffd84a",stroke:"#1a1a1a","stroke-width":2}));
-  const up=()=>{const d="M"+K.q.map(p=>p[0]*w+" "+p[1]*hh).join("L")+"Z";pl.setAttribute("d",`M0 0H${w}V${hh}H0Z`+d);ln.setAttribute("d",d);cs.forEach((c,i)=>{c.setAttribute("cx",K.q[i][0]*w);c.setAttribute("cy",K.q[i][1]*hh)})};up();
+  const sv=s$("svg",{viewBox:`0 0 ${w} ${hh}`,style:css}),pl=s$("path",{fill:"rgba(4,20,26,.6)","fill-rule":"evenodd"}),ln=s$("path",{fill:"none",stroke:"#ffd84a","stroke-width":2}),cs=K.q.map(()=>s$("circle",{r:12,fill:"#ffd84a",stroke:"#1a1a1a","stroke-width":2}));
+  const up=()=>{const v=K.q.map(p=>to(K.rot,p)),d="M"+v.map(p=>p[0]*w+" "+p[1]*hh).join("L")+"Z";pl.setAttribute("d",`M0 0H${w}V${hh}H0Z`+d);ln.setAttribute("d",d);cs.forEach((c,i)=>{c.setAttribute("cx",v[i][0]*w);c.setAttribute("cy",v[i][1]*hh)})};up();
   sv.append(pl,ln,...cs);st.replaceChildren(K.c,sv);
-  st.onpointerdown=e=>{const r=sv.getBoundingClientRect(),X=v=>v.clientX-r.left,Y=v=>v.clientY-r.top;let b=0,bd=1e9;K.q.forEach((p,i)=>{const d=Math.hypot(p[0]*w-X(e),p[1]*hh-Y(e));if(d<bd){bd=d;b=i}});if(bd>60)return;
-    const ox=K.q[b][0]*w-X(e),oy=K.q[b][1]*hh-Y(e);st.setPointerCapture(e.pointerId);
-    st.onpointermove=v=>{K.q[b]=[Math.min(1,Math.max(0,(X(v)+ox)/w)),Math.min(1,Math.max(0,(Y(v)+oy)/hh))];up()};st.onpointerup=st.onpointercancel=()=>{st.onpointermove=null}};
+  st.onpointerdown=e=>{const r=sv.getBoundingClientRect(),X=v=>v.clientX-r.left,Y=v=>v.clientY-r.top;let b=0,bd=1e9;const vq=K.q.map(p=>to(K.rot,p));vq.forEach((p,i)=>{const d=Math.hypot(p[0]*w-X(e),p[1]*hh-Y(e));if(d<bd){bd=d;b=i}});if(bd>60)return;
+    const ox=vq[b][0]*w-X(e),oy=vq[b][1]*hh-Y(e);st.setPointerCapture(e.pointerId);
+    st.onpointermove=v=>{K.q[b]=of(K.rot,[Math.min(1,Math.max(0,(X(v)+ox)/w)),Math.min(1,Math.max(0,(Y(v)+oy)/hh))]);up()};st.onpointerup=st.onpointercancel=()=>{st.onpointermove=null}};
 }
 async function applyCrop(){
   const k=K,full=k.q.every((p,i)=>p[0]===[0,1,1,0][i]&&p[1]===[0,0,1,1][i]);
@@ -100,13 +127,13 @@ async function makeSheet(){
   const ok=await sheet(h("h3",null,"Crear PDF"),h("label",null,"Nombre"),n,h("label",null,"Tamaño de página"),chips([["letter","Carta"],["a4","A4"],["img","Como la imagen"]],C.size,v=>C.size=v),h("label",null,"Margen"),chips([[0,"Sin margen"],[20,"Pequeño"],[42,"Amplio"]],C.margin,v=>C.margin=v),h("div",{class:"row"},act("Cancelar",null),act("Crear PDF",()=>n.value||"Imágenes","pri")));
   if(ok==null)return;C.name=ok;
   const r=await guard("Creando PDF…",async say=>{
-    const {PDFDocument}=await pdfLib(),doc=await PDFDocument.create();let i=0;
+    const {PDFDocument}=await pdfLib(),doc=await PDFDocument.create();doc.setProducer("Lector PDF");doc.setCreator("Lector PDF");let i=0;
     for(const it of C.list){await say(`Página ${++i} de ${C.list.length}…`);
       const c=await process(it,2200),im=await doc.embedJpg(await blobBytes(await toBlob(c,"image/jpeg",.85)));c.width=0;
       let W,H,m=C.margin;if(C.size==="img"){const k=842/Math.max(im.width,im.height);W=im.width*k+2*m;H=im.height*k+2*m}else{[W,H]=C.size==="a4"?[595.28,841.89]:[612,792];if(im.width>im.height)[W,H]=[H,W]}
       const k=Math.min((W-2*m)/im.width,(H-2*m)/im.height),w=im.width*k,hh=im.height*k;doc.addPage([W,H]).drawImage(im,{x:(W-w)/2,y:(H-hh)/2,width:w,height:hh})}
     return deliver(await doc.save(),ok.replace(/\.pdf$/i,"")+".pdf");
-  },"No se pudo crear el PDF. Prueba con menos imágenes.");
-  if(r){C=null;goHome();delivered(r)}
+  },"No se pudo crear el PDF. Prueba con menos imágenes.",true);
+  if(r){dropWork();if(AN)AN.dropShots();goHome();delivered(r)}
 }
-async function leaveCreator(){if(C&&C.list.length&&!(await ask("¿Descartar las imágenes?","Todavía no has creado el PDF.","Descartar","bad")))return;C=null;goHome()}
+async function leaveCreator(){if(!(await canLeave()))return;dropWork();if(AN)AN.dropShots();goHome()}

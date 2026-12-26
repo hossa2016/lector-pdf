@@ -1,23 +1,27 @@
 "use strict";
 /* Organizar, unir y dividir. O.src: documentos; O.list: páginas {s,n,rot} o {blank} */
 let O=null;
-async function addSource(bytes,name){
-  const pdf=await loadPdf(bytes);await mayEdit(pdf,lib.PermissionFlag.ASSEMBLE);const s={bytes,pdf,name};O.src.push(s);
-  for(let n=1;n<=pdf.numPages;n++)O.list.push({s,n,rot:0});
+/* s.read() vuelve a leer el archivo cuando hace falta: así no se guarda otra copia completa en memoria */
+async function addSource(read,name){
+  const pdf=await loadPdf(await read());try{await mayEdit(pdf,lib.PermissionFlag.ASSEMBLE)}catch(e){pdf.destroy();throw e}
+  const s={read,pdf,name};O.src.push(s);for(let n=1;n<=pdf.numPages;n++)O.list.push({s,n,rot:0});
 }
-async function startOrganize(){
+async function startOrganize(draft){
   const r=R;O={src:[],list:[],sel:new Set(),name:r.name,from:"reader",dirty:false};
-  const ok=await guard("Abriendo páginas…",async()=>{const pdf=r.pdf;await mayEdit(pdf,lib.PermissionFlag.ASSEMBLE);const s={bytes:await host.bytes(r.id),pdf,name:r.name,keep:true};O.src.push(s);for(let n=1;n<=pdf.numPages;n++)O.list.push({s,n,rot:0});return 1});
-  if(!ok){O=null;return}sayStop();$("#otitle").textContent="Organizar páginas";show("organizer");drawOrg();
+  const ok=await guard("Abriendo páginas…",async()=>{const pdf=r.pdf;await mayEdit(pdf,lib.PermissionFlag.ASSEMBLE);const s={read:()=>host.bytes(r.id),pdf,name:r.name,keep:true};O.src.push(s);
+    if(draft){O.list=draft.list.map(x=>x.blank?{blank:true,rot:0}:{s,n:x.n,rot:x.rot});O.dirty=true}else for(let n=1;n<=pdf.numPages;n++)O.list.push({s,n,rot:0});return 1});
+  if(!ok){O=null;return}sayStop();$("#otitle").textContent="Organizar páginas";show("organizer");$("#oscroll").scrollTop=0;drawOrg();
 }
+/* Borrador del orden, solo cuando es un único documento del estante */
+function draftOrg(){clearTimeout(draftOrg.t);const r=R;draftOrg.t=setTimeout(()=>{if(O&&O.dirty&&r&&R===r&&O.from==="reader"&&O.src.length===1)idb.set("drafts","org:"+r.id,{t:Date.now(),name:r.name,list:O.list.map(x=>x.blank?{blank:true}:{n:x.n,rot:x.rot})})},400)}
 async function startMerge(){
   const files=await pickFiles("application/pdf,.pdf");if(!files.length)return;
   O={src:[],list:[],sel:new Set(),name:baseName(files[0].name)+" (unido).pdf",from:"home",dirty:true,merge:true};await addFiles(files);
-  if(!O.list.length){O=null;return}$("#otitle").textContent="Unir PDF";show("organizer");bars();drawOrg();
+  if(!O||!O.list.length){O=null;return}$("#otitle").textContent="Unir PDF";show("organizer");$("#oscroll").scrollTop=0;bars();drawOrg();
   if(files.length===1)toast("Añade otro PDF con el botón de abajo",3500);
 }
 async function addFiles(files){
-  await guard("Añadiendo PDF…",async()=>{for(const f of files){try{await addSource(new Uint8Array(await f.arrayBuffer()),f.name)}catch(e){console.error(e);toast(e.nice||"No se pudo abrir "+f.name,4000)}}});
+  await guard("Añadiendo PDF…",async say=>{for(const f of files){say.check();try{await addSource(async()=>new Uint8Array(await f.arrayBuffer()),f.name)}catch(e){console.error(e);toast(f.name+": "+(e.nice||"no se pudo abrir"),4000)}}},"",true);
 }
 let oio=null;
 function drawOrg(){
@@ -33,31 +37,46 @@ function mark(){
   const n=O.sel.size;[...$("#ogrid").children].forEach(c=>{if(c._it){c.classList.toggle("on",O.sel.has(c._it));c.firstChild.setAttribute("aria-pressed",O.sel.has(c._it))}});
   $("#osave").disabled=!O.dirty||!O.list.length;
   const b=[ibtn("rotate","Girar",()=>{O.sel.forEach(it=>it.rot=(it.rot+90)%360);chg();document.querySelectorAll("#ogrid .face").forEach(f=>O.sel.has(f._it)&&f.firstChild&&face(f))}),
-    ibtn("list","Mover a…",moveTo),ibtn("cut","Extraer",extract),ibtn("trash","Borrar",()=>{if(O.sel.size===O.list.length){toast("Debe quedar al menos una página");return}const old=O.list;O.list=O.list.filter(x=>!O.sel.has(x));O.sel.clear();chg();drawOrg();toast((old.length-O.list.length)+" pág. fuera de la copia")})];
+    ibtn("list","Mover a…",moveTo),ibtn("cut","Extraer",extract),ibtn("trash","Borrar",()=>{if(O.sel.size===O.list.length){toast("Debe quedar al menos una página");return}const old=O.list;O.list=O.list.filter(x=>!O.sel.has(x));O.sel.clear();chg();drawOrg();const n=old.length-O.list.length;toast(n===1?"1 página borrada de la copia":n+" páginas borradas de la copia",7000,["Deshacer",()=>{if(O){O.list=old;drawOrg()}}])})];
   b.forEach(x=>x.disabled=!n);
   $("#oacts").replaceChildren(ibtn("pages",n===O.list.length?"Ninguna":"Todas",()=>{n===O.list.length?O.sel.clear():O.list.forEach(x=>O.sel.add(x));mark()}),...b,ibtn("plus","En blanco",()=>{const i=n?O.list.reduce((a,x,k)=>O.sel.has(x)?k:a,0):O.list.length-1;O.list.splice(i+1,0,{blank:true,rot:0});chg();drawOrg();toast("Página en blanco añadida en la posición "+(i+2))}));
 }
-const chg=()=>{O.dirty=true;$("#osave").disabled=false};
+const chg=()=>{O.dirty=true;$("#osave").disabled=false;draftOrg()};
 async function moveTo(){
-  const v=await askText("Mover páginas",`¿En qué posición quieres ponerlas? (1 a ${O.list.length-O.sel.size+1})`,"","Mover","number");const n=parseInt(v,10);if(!n||!O)return;
-  const m=O.list.filter(x=>O.sel.has(x)),r=O.list.filter(x=>!O.sel.has(x));r.splice(Math.min(r.length,Math.max(0,n-1)),0,...m);O.list=r;chg();drawOrg();
+  const max=O.list.length-O.sel.size+1,v=await askText("Mover páginas",`¿En qué posición quieres ponerlas? (1 a ${max})`,"","Mover","number",x=>+x>=1&&+x<=max?"":`Escribe un número de 1 a ${max}`);const n=parseInt(v,10);if(!n||!O)return;
+  const m=O.list.filter(x=>O.sel.has(x)),r=O.list.filter(x=>!O.sel.has(x));r.splice(n-1,0,...m);O.list=r;chg();drawOrg();
 }
 async function addMore(){const f=await pickFiles("application/pdf,.pdf");if(!f.length||!O)return;const n=O.list.length;await addFiles(f);if(O.list.length>n)chg();drawOrg()}
 sortable($("#ogrid"),$("#oscroll"),()=>{O.list=[...$("#ogrid").children].filter(c=>c._it).map(c=>c._it);chg();drawOrg()});
-async function assemble(list,name,note){
+async function assemble(list,name,cut){
   return guard("Armando el PDF…",async say=>{
-    const L=await pdfLib(),out=await L.PDFDocument.create(),got=new Map();
-    for(const s of O.src){const w=list.filter(x=>x.s===s);if(!w.length)continue;const d=await loadForEdit(s.bytes,s.pdf._pw);const c=await out.copyPages(d,w.map(x=>x.n-1));w.forEach((x,i)=>got.set(x,c[i]))}
-    let last=[595.28,841.89];
-    for(const it of list){if(it.blank){out.addPage(last);continue}const p=out.addPage(got.get(it));if(it.rot)p.setRotation(L.degrees((p.getRotation().angle+it.rot)%360));const z=p.getSize(),t=p.getRotation().angle%180;last=t?[z.height,z.width]:[z.width,z.height]}
-    const pw=O.src.map(s=>s.pdf._pw).find(Boolean);if(pw)out.encrypt({userPassword:pw,ownerPassword:pw});
-    await say("Guardando…");return deliver(await out.save(),name,pw?"Quedó protegido con la contraseña del PDF original.":note);
-  },"No se pudo armar el PDF. Tus archivos originales no cambiaron.");
+    const L=await pdfLib(),T=pdfTools(L),src=O.src.filter(s=>list.some(x=>x.s===s)),notes=[];let out;
+    const docs=new Map();
+    for(const s of src){const b=await s.read();say.check();if(isSigned(b)&&!notes.sign){if(!(await unbusy(()=>ask("Hay una firma digital","La copia perderá la validez de esa firma. El original no cambia.","Seguir"))))throw STOP;notes.sign=true}
+      const d=await loadForEdit(b,s.pdf);docs.set(s,d);
+      for(const x of list)if(x.s===s&&x.rot){const p=d.getPage(x.n-1);p.setRotation(L.degrees((p.getRotation().angle+x.rot)%360))}}
+    // Una página en blanco toma el tamaño de la anterior tal como se ve
+    const size=at=>{for(let i=at;i>=0;i--){const x=list[i];if(x.blank)continue;const p=docs.get(x.s).getPage(x.n-1),z=p.getSize();return p.getRotation().angle%180?[z.height,z.width]:[z.width,z.height]}return[612,792]};
+    const blanks=list.map((x,i)=>x.blank&&size(i));
+    if(src.length<=1){ // un solo documento: se reordena dentro de él y conserva índice, campos y adjuntos
+      out=src.length?docs.get(src[0]):await L.PDFDocument.create();const tr=T.keepPages(out,list.filter(x=>!x.blank).map(x=>x.n-1));
+      list.forEach((x,i)=>x.blank&&T.blank(out,tr,i,blanks[i]));T.sweep(out,tr.dead);
+    }else{
+      const parts=src.map(s=>({s,doc:docs.get(s),name:title(s.name),keep:list.filter(x=>x.s===s).map(x=>x.n-1)})),pos=new Map();
+      out=await T.merge(parts,list.map((x,i)=>{if(x.blank)return{blank:true,z:blanks[i]};const part=parts.find(p=>p.s===x.s),i2=pos.get(part)||0;pos.set(part,i2+1);return{part,i:i2}}),o=>o.z);
+      notes.push("Cada PDF quedó con su nombre en la tabla de contenido.");
+    }
+    const lock=src.find(s=>s.pdf._pw);
+    if(lock){lockDoc(L,out,lock.pdf._pw);notes.push("Quedó protegido con la contraseña de «"+title(lock.name)+"».")}
+    else for(const s of src){const r=await authorRules(s.pdf);if(r){lockDoc(L,out,"",r);break}}
+    await say("Guardando…");return deliver(await saveDoc(out),name,notes.join(" "),!!lock);
+  },"No se pudo armar el PDF. Tus archivos originales no cambiaron.",true);
 }
-async function extract(){const r=await assemble(O.list.filter(x=>O.sel.has(x)),baseName(O.name)+" (extracto).pdf");delivered(r)}
+async function extract(){delivered(await assemble(O.list.filter(x=>O.sel.has(x)),copyName(O.name,"extracto")))}
 async function saveOrg(){
-  let name=baseName(O.name)+(O.merge?"":" (organizado)");name=await askText("Guardar copia","Tus archivos originales no cambian.",name,"Guardar");if(!name||!O)return;
-  const r=await assemble(O.list,baseName(name)+".pdf");if(r){endOrg();delivered(r)}
+  let name=O.merge?baseName(O.name):baseName(copyName(O.name,"organizado"));name=await askText("Guardar copia","Tus archivos originales no cambian.",name,"Guardar","text",v=>v.trim()?"":"Escribe un nombre");if(!name||!O)return;
+  const r=await assemble(O.list,baseName(name.trim())+".pdf");if(r){endOrg();delivered(r)}
 }
-function endOrg(){const f=O.from;O.src.forEach(s=>!s.keep&&s.pdf.destroy());O=null;oio&&oio.disconnect();$("#ogrid").replaceChildren();if(f==="reader"&&R)show("reader");else goHome()}
-async function leaveOrg(){if(O.dirty&&!(await ask("¿Salir sin guardar?","Se perderá el orden y los cambios de páginas.","Salir sin guardar","bad")))return;endOrg()}
+function closeOrg(){clearTimeout(draftOrg.t);if(O.from==="reader"&&R)idb.del("drafts","org:"+R.id);O.src.forEach(s=>!s.keep&&s.pdf.destroy());O=null;oio&&oio.disconnect();$("#ogrid").replaceChildren()}
+function endOrg(){const f=O.from;closeOrg();if(f==="reader"&&R){show("reader");bars()}else goHome()}
+async function leaveOrg(){if(await canLeave()&&O)endOrg()}
