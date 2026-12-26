@@ -1,5 +1,7 @@
 "use strict";
 try{document.documentElement.dataset.theme=(AN?AN.isNight():matchMedia("(prefers-color-scheme:dark)").matches)?"dark":"light"}catch(e){}
+/* El tamaño de letra del teléfono, hasta un 30 % más */
+window.onFont=f=>document.documentElement.style.setProperty("--fs",Math.min(1.3,Math.max(1,f||1)));if(AN&&AN.fontScale)onFont(AN.fontScale());
 window.onTheme=n=>{document.documentElement.dataset.theme=n?"dark":"light";bars()};
 for(const[id,ic]of[["rback","back"],["rsearch","search"],["rmark","mark"],["rmore","more"],["eclose","x"],["eundo","undo"],["eredo","redo"],["cback","back"],["kback","x"],["oback","back"],["splay","pause"],["sstop","x"]])setIcon($("#"+id),ic);
 $("#rback").onclick=goHome;$("#rsearch").onclick=toggleFind;$("#rmark").onclick=toggleMark;$("#rmore").onclick=moreMenu;$("#rname").onclick=()=>panel("p");

@@ -19,6 +19,8 @@ import java.security.MessageDigest;
 
 /** Registro de documentos: cada id apunta a un archivo propio de la app o a uno elegido en el teléfono. */
 final class DocStore {
+    static final class NotPdf extends IOException { }
+
     private final Context ctx;
     private final SharedPreferences prefs;
     private final File dir;
@@ -54,7 +56,15 @@ final class DocStore {
             if (in == null) throw new FileNotFoundException();
             byte[] b = new byte[65536];
             int n;
-            while ((n = in.read(b)) > 0) { out.write(b, 0, n); md.update(b, 0, n); }
+            boolean first = true;
+            while ((n = in.read(b)) > 0) {
+                // Otras apps pueden mandar cualquier cosa: solo se guarda si de verdad es un PDF
+                if (first && !new String(b, 0, Math.min(n, 1024), "ISO-8859-1").contains("%PDF-")) throw new NotPdf();
+                first = false;
+                out.write(b, 0, n);
+                md.update(b, 0, n);
+            }
+            if (first) throw new NotPdf();
         } catch (Exception e) {
             tmp.delete();
             throw e;
@@ -66,7 +76,9 @@ final class DocStore {
         File f = file(id);
         if (f.exists()) tmp.delete();
         else if (!tmp.renameTo(f)) { tmp.delete(); throw new IOException("rename"); }
-        put(id, name, null);
+        // Si ya estaba, conserva el nombre que le puso el usuario
+        JSONObject old = get(id);
+        put(id, old == null ? name : old.optString("name", name), null);
         return id;
     }
 
@@ -81,7 +93,7 @@ final class DocStore {
 
     private void put(String id, String name, String uri) {
         try {
-            JSONObject o = new JSONObject().put("name", name);
+            JSONObject o = new JSONObject().put("name", name).put("t", System.currentTimeMillis());
             if (uri != null) o.put("uri", uri);
             prefs.edit().putString(id, o.toString()).apply();
         } catch (Exception ignored) { }
@@ -123,6 +135,22 @@ final class DocStore {
             return in;
         }
         return new FileInputStream(file(id));
+    }
+
+    boolean has(String id) { return get(id) != null; }
+
+    /** Quita copias y permisos que ya no están en el estante. Lo de las últimas 24 horas no se toca. */
+    void prune(java.util.Set<String> keep) {
+        long old = System.currentTimeMillis() - 86400000L;
+        for (String id : new java.util.ArrayList<>(prefs.getAll().keySet())) {
+            JSONObject o = get(id);
+            if (!keep.contains(id) && (o == null || o.optLong("t", 0) < old)) forget(id);
+        }
+        File[] l = dir.listFiles((x, n) -> n.endsWith(".bin"));
+        if (l != null) for (File f : l) {
+            String id = f.getName().replace(".bin", "");
+            if (!keep.contains(id) && get(id) == null && f.lastModified() < old) f.delete();
+        }
     }
 
     void forget(String id) {
