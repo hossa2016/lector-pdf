@@ -24,10 +24,17 @@ async function canLeave(){
   if(O&&O.dirty)return ask("¿Salir sin guardar?","Se perderá el orden y los cambios de páginas.","Salir sin guardar","bad");
   return true;
 }
-function dropWork(){if(E)endEdit();if(C||K){C=K=null;idb.del("drafts","creator")}if(O)closeOrg()}
+function dropWork(){if(E)endEdit();if(C||K){C=K=null;dropShotsDraft()}if(O)closeOrg()}
+/* Había trabajo a medias de otro día: "yes" para seguir, "no" para descartarlo, nada si se cierra la ventana */
+const askDraft=what=>sheet(h("h3",null,"Tienes algo a medias"),h("p",null,"Quedaron "+what+". ¿Quieres seguir con eso?"),h("div",{class:"row"},act("Descartar","no"),act("Seguir","yes","pri")));
 
-window.openFromApp=(id,name,size)=>openDoc(id,name,size);
-window.onIncoming=()=>{if(!jobs.length)toast("Abriendo el PDF…",8000)};
+/* Un PDF que llega de otra app puede estar en la nube y tardar: mientras tanto se puede cancelar */
+let arrive=null;
+const arrived=()=>{const f=arrive;arrive=null;f&&f()};
+window.openFromApp=(id,name,size)=>{if(!arrive){openDoc(id,name,size);return}arrived();setTimeout(()=>openDoc(id,name,size),30)};
+window.onIncoming=()=>{if(jobs.length||arrive)return;if(sheetOpen()||!AN.cancelIncoming){toast("Abriendo el PDF…",8000);return}
+  guard("Recibiendo el PDF…",say=>new Promise((ok,no)=>{arrive=ok;say.onStop(()=>{arrive=null;AN.cancelIncoming();no(STOP)})}),"",true)};
+window.onIncomingEnd=()=>arrived();
 async function openDoc(id,name,size,then){
   if(jobs.length||sheetOpen()&&sheet.dirty){pending=[id,name,size,then];toast(jobs.length?"El PDF se abrirá al terminar":"Termina lo que estás escribiendo y se abrirá el PDF",3500);return}
   $("#msg").classList.remove("show");
@@ -35,20 +42,24 @@ async function openDoc(id,name,size,then){
   closeSheet();
   await guard("Abriendo…",async say=>{
     const bytes=await host.bytes(id,say).catch(e=>{say.check();throw e}),len=bytes.length;say.check();
+    // Huella del contenido, antes de que PDF.js se quede con los bytes
+    const sha=shelf[id]&&shelf[id].sha||await digest(bytes);
     const pdf=await loadPdf(bytes);let p1;
     try{say.check();p1=await pdf.getPage(1)}catch(e){pdf.destroy();throw e.stop?e:nice("Este PDF no tiene páginas que se puedan leer")}
+    const twin=shelf[id]?null:await findTwin(sha,(pdf.fingerprints||[])[0]||"",len,pdf.numPages);
     dropWork();closeReader();
+    // Si la app ya tiene su propia copia, no se cambia por un enlace que puede dejar de abrir
+    if(twin&&twin[0].startsWith("c")&&id.startsWith("u")){host.forget(id);id=twin[0]}
     const v=p1.getViewport({scale:1}),fresh=!shelf[id],fp=(pdf.fingerprints||[])[0]||"";
     let old=null;
     if(fresh){old=store.get("pdf:pos:"+name+":"+size,null); // posición guardada por la versión 1
       // El mismo archivo llegó por otra vía: se conservan sus marcas, notas y nombre
-      const twin=Object.entries(shelf).find(([,d])=>!d.made&&d.fp&&d.fp===fp&&d.size===len&&d.pages===pdf.numPages);
       if(twin){const{marks,notes,page,scale,fav,h:hue}=twin[1];shelf[id]={marks,notes,page,scale,fav,h:hue,name:twin[1].name,big:twin[1].big,thumb:twin[1].thumb};if(twin[1].thumb)idb.set("thumbs",id,twin[1].thumb);shelfDrop(twin[0])}}
     const d0=shelf[id]||{};if(pdf._pw&&d0.thumb)setThumb(id,"");
-    shelfPut(id,{name:d0.name||name,size:len,pages:pdf.numPages,read:true,fp,lock:!!pdf._pw});
+    shelfPut(id,{name:d0.name||name,size:len,pages:pdf.numPages,read:true,fp,sha,lock:!!pdf._pw});if(AN&&shelf[id].name!==name)AN.rename(id,shelf[id].name);
     const d=shelf[id];pdf._made=!!d.made;if(old&&old.page)d.page=old.page;
     R={id,name:d.name,pdf,scale:1,fit:true,cur:1,text:[],bw:v.width,bh:v.height,q:"",hits:[],at:-1};
-    show("reader");document.body.classList.remove("calm");bars();
+    show("reader");calm(false);bars();
     $("#rname").replaceChildren(h("span",null,title(R.name)));paintDoc(d);
     R.fit=!d.scale;R.scale=d.scale||fitScale();
     build();const pg=Math.min(d.page||1,pdf.numPages);
@@ -58,8 +69,23 @@ async function openDoc(id,name,size,then){
   },"No se pudo abrir ese archivo",true);
   if(R&&R.id===id&&then)then();
 }
+const digest=async u=>{try{return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",u)),b=>b.toString(16).padStart(2,"0")).join("")}catch(e){return""}};
+/* ¿Es un documento que ya estaba, llegado por otra vía? Solo si el contenido es idéntico: hay facturas distintas
+   con el mismo identificador, tamaño y páginas. Si el anterior ya no se puede leer, se confía en esos tres datos */
+async function findTwin(sha,fp,len,pages){
+  for(const e of Object.entries(shelf)){const d=e[1];if(d.made||d.size!==len||d.pages!==pages||!fp||d.fp!==fp)continue;
+    if(!d.sha){try{d.sha=await digest(await host.bytes(e[0]))}catch(x){return e}}
+    if(!sha||!d.sha||d.sha===sha)return e}
+  return null;
+}
+/* Muestra u oculta las barras sin que la hoja salte, tampoco al principio del documento */
+function calm(on){
+  const b=document.body.classList;if(b.contains("calm")===on)return;const y=sc.scrollTop,t=sc.getBoundingClientRect().top,had=parseFloat(box.style.paddingTop||10)-10;
+  b.toggle("calm",on);const d=sc.getBoundingClientRect().top-t,lack=on?Math.max(0,had-y-d):0;
+  if(!on||lack)box.style.paddingTop=lack?10+lack+"px":"";sc.scrollTop=y+d+(on?Math.max(0,lack-had):-had);
+}
 function closeReader(){
-  if(!R)return;sayStop();clearTimeout(saveT);savePos();io&&io.disconnect();const r=R;R=null;P=[];box.replaceChildren();
+  if(!R)return;sayStop();clearTimeout(saveT);savePos();io&&io.disconnect();const r=R;R=null;P=[];box.replaceChildren();box.style.paddingTop="";
   $("#find").classList.remove("open");$("#res").replaceChildren();$("#q").value="";r.pdf.destroy();
 }
 const fitScale=()=>Math.max(SMIN,(sc.clientWidth-16)/R.bw);
@@ -132,7 +158,7 @@ async function goDest(d){try{if(typeof d==="string")d=await R.pdf.getDestination
 /* Posición y zoom */
 /* R.want: página pedida. Manda sobre la posición hasta que el usuario mueva la hoja */
 function goTo(n,smooth=true){
-  n=Math.min(R.pdf.numPages,Math.max(1,n|0));const near=smooth&&!reduced()&&Math.abs(n-R.cur)<4;R.want=n;
+  n=Math.min(R.pdf.numPages,Math.max(1,n|0));const near=smooth&&!reduced()&&Math.abs(n-R.cur)<4;R.want=n;R.wt=performance.now();
   sc.scrollTo({top:P[n].el.offsetTop-8,behavior:near?"smooth":"auto"});setCur(n);
 }
 const free=()=>{if(R)R.want=0};
@@ -142,6 +168,8 @@ const canScroll=()=>sc.scrollHeight>sc.clientHeight+6;
 function track(){
   if(!R)return;const y=sc.scrollTop+sc.clientHeight*.35;let a=1,b=P.length-1;
   while(a<b){const m=(a+b+1)>>1;P[m].el.offsetTop<=y?a=m:b=m-1}
+  // Con teclado o TalkBack la hoja se mueve sin tocarla: si ya está lejos de la página pedida, deja de mandar
+  if(R.want&&performance.now()-R.wt>900&&Math.abs(sc.scrollTop-Math.min(P[R.want].el.offsetTop-8,sc.scrollHeight-sc.clientHeight))>sc.clientHeight*.5)R.want=0;
   if(R.want)a=R.want;else if(!canScroll())a=R.cur;else if(sc.scrollTop+sc.clientHeight>=sc.scrollHeight-6)a=P.length-1;
   if(a!==R.cur)setCur(a);clearTimeout(saveT);saveT=setTimeout(savePos,400);sharpSoon();
 }
@@ -176,8 +204,7 @@ sc.addEventListener("click",e=>{
   tapT=setTimeout(()=>{tapT=0;if(!R)return;
     // Si todo el documento cabe en pantalla, tocar una hoja la vuelve la actual
     if(pg&&!canScroll()&&+pg.dataset.i!==R.cur){setCur(+pg.dataset.i);return}
-    // La hoja no debe saltar al aparecer o esconderse la barra de arriba
-    const a=sc.getBoundingClientRect().top;document.body.classList.toggle("calm");sc.scrollTop+=sc.getBoundingClientRect().top-a},270);
+    calm(!document.body.classList.contains("calm"))},270);
 });
 new ResizeObserver(()=>{clearTimeout(sc._t);sc._t=setTimeout(()=>{if(R&&R.fit&&!pinch&&sc.clientWidth){const f=fitScale();if(Math.abs(f-R.scale)>.005)setScale(f,0,0,true)}},150)}).observe(sc);
 addEventListener("keydown",e=>{if(!R||sheetOpen()||screen()!=="reader"||/INPUT|TEXTAREA/.test(e.target.tagName))return;if(e.key==="PageDown"||e.key==="ArrowRight")goTo(R.cur+1);if(e.key==="PageUp"||e.key==="ArrowLeft")goTo(R.cur-1)});
@@ -202,10 +229,13 @@ async function pageItems(i){
   return r.text[i];
 }
 const pageText=async i=>(await pageItems(i)).map(x=>x[0]+(x[1]?"\n":"")).join("");
+/* Texto listo para buscar, una sola vez por página */
+async function pageFlat(i){const r=R;r.flat=r.flat||[];if(r.flat[i]==null){const s=flat(await pageItems(i));r.flat[i]=s}return r.flat[i]}
+const plain=new Map(),fold=c=>{let v=plain.get(c);if(v===undefined)plain.set(c,v=/\s/.test(c)||c==="\u00a0"?" ":norm(c));return v};
 function flat(items,map){
-  let s="";const put=(c,i,k)=>{if(c===" "&&(!s||s.endsWith(" ")))return;s+=c;map&&map.push([i,k])};
-  items.forEach(([t,eol],i)=>{for(let k=0;k<t.length;k++){const c=norm(t[k]);if(/\s/.test(c)||c==="\u00a0")put(" ",i,k);else for(const z of c)put(z,i,k)}
-    if(eol){if(/[a-zñ]-$/.test(s)){s=s.slice(0,-1);map&&map.pop()}else put(" ",i,t.length)}});
+  let s="",sp=true;const put=(c,i,k)=>{if(c===" "){if(sp)return;sp=true}else sp=false;s+=c;map&&map.push([i,k])};
+  items.forEach(([t,eol],i)=>{for(let k=0;k<t.length;k++){const c=fold(t[k]);if(c.length===1)put(c,i,k);else for(const z of c)put(z,i,k)}
+    if(eol){if(/[a-zñ]-$/.test(s)){s=s.slice(0,-1);sp=false;map&&map.pop()}else put(" ",i,t.length)}});
   return s;
 }
 function places(s,q){const o=[];let k=s.indexOf(q);while(k>-1){o.push(k);k=s.indexOf(q,k+q.length)}return o}
@@ -235,15 +265,15 @@ async function find(){
   const r=R,q=norm($("#q").value).replace(/\s+/g," ").trim(),out=$("#res");r.q=q;r.hits=[];r.at=-1;P.forEach(p=>p&&markHits(p));$("#q").blur();
   if(!q){out.replaceChildren();return}
   out.textContent="Buscando…";let any=false,t0=performance.now();
-  for(let i=1;i<=r.pdf.numPages;i++){const s=flat(await pageItems(i));if(R!==r||r.q!==q)return;any=any||s.trim().length>0;places(s,q).forEach((_,n)=>r.hits.push([i,n]));
-    if(performance.now()-t0>300){t0=performance.now();out.textContent=`Buscando… página ${i} de ${r.pdf.numPages}`;await tick()}}
+  for(let i=1;i<=r.pdf.numPages;i++){const s=await pageFlat(i);if(R!==r||r.q!==q)return;any=any||s.length>1;places(s,q).forEach((_,n)=>r.hits.push([i,n]));
+    if(performance.now()-t0>120){t0=performance.now();out.textContent=`Buscando… página ${i} de ${r.pdf.numPages}`;await tick()}}
   if(!r.hits.length){out.textContent=any?"Sin resultados.":"Este PDF es una imagen y no tiene texto. Usa «Reconocer texto» en Más opciones.";return}
   const by=new Map();r.hits.forEach(([i],k)=>{if(!by.has(i))by.set(i,[k,0]);by.get(i)[1]++});
   out.replaceChildren(h("button",{class:"ib","aria-label":"Resultado anterior",on:{click:()=>goHit(r.at-1)}},icon("prev")),h("span",{id:"hpos",role:"status",style:"flex:none"}),h("button",{class:"ib","aria-label":"Resultado siguiente",on:{click:()=>goHit(r.at+1)}},icon("next")),
     ...[...by].slice(0,200).map(([i,[k,c]])=>h("button",{class:"b",on:{click:()=>goHit(k)}},"Pág. "+i+(c>1?" ("+c+")":""))));
   const k=r.hits.findIndex(x=>x[0]>=r.cur);goHit(k<0?0:k);
 }
-function toggleFind(){const f=$("#find"),o=f.classList.toggle("open");if(o)$("#q").focus();else{R.q="";R.hits=[];P.forEach(p=>p&&markHits(p))}}
+function toggleFind(){const f=$("#find"),o=f.classList.toggle("open");if(o)$("#q").focus();else{R.q="";R.hits=[];R.at=-1;$("#res").replaceChildren();P.forEach(p=>p&&markHits(p))}}
 
 /* Panel de páginas, contenido, marcas y notas */
 function thumbs(count,draw){ // miniaturas que solo se dibujan al verse

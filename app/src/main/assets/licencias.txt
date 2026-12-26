@@ -2,6 +2,8 @@ PDF.js 3.11.174 y sus tablas de caracteres. Copyright Mozilla Foundation. Licenc
 Tablas de caracteres (cmaps): Copyright 1990-2009 Adobe Systems Incorporated.
 
 pdf-lib 2.6.5 (version de Cantoo). Licencia MIT.
+Aqui lleva un cambio propio: acepta nombres internos con codigos en minuscula.
+Incluye crypto-js, Copyright (c) 2009-2013 Jeff Mott, Copyright (c) 2013-2016 Evan Vosberg; y pako, Copyright (C) 2014-2017 Vitaly Puzrin y Andrei Tuputcyn. Las dos con licencia MIT, cuyo texto es el mismo que sigue.
 
 MIT License
 

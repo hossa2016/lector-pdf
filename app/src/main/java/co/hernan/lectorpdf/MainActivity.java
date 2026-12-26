@@ -88,8 +88,8 @@ public class MainActivity extends Activity {
     private int ttsState = 0; // 0 sin iniciar, 1 iniciando, 2 lista, 3 falló
     private Runnable ttsNext;
     private TextRecognizer ocr;
-    private String backupJson;
-    private List<String> backupIds;
+    private static volatile boolean exporting = false;
+    private volatile boolean dropped = false; // el usuario canceló el PDF que estaba llegando
     private AudioFocusRequest focus;
     private boolean speaking = false;
 
@@ -97,7 +97,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         docs = new DocStore(this);
-        if (state == null) work.execute(() -> { docs.cleanTemps(); cleanShots(); });
+        if (state == null) work.execute(() -> { if (!exporting) { docs.cleanTemps(); checkBackup(); } cleanShots(); });
         else {
             saveId = state.getString("saveId");
             String s = state.getString("shot");
@@ -218,6 +218,15 @@ public class MainActivity extends Activity {
         if (l != null) for (File f : l) f.delete();
     }
 
+    /** Datos de la copia en curso. Van en un archivo porque Android puede cerrar la pantalla mientras se elige el destino. */
+    private File backupFile(boolean started) { return new File(getNoBackupFilesDir(), started ? "respaldo.enmarcha" : "respaldo.json"); }
+
+    /** Si la app se cerró a mitad de una copia, ese archivo quedó incompleto: hay que decirlo. */
+    private void checkBackup() {
+        if (backupFile(true).delete()) toast("La última copia de seguridad no terminó y está incompleta. Vuelve a crearla.");
+        backupFile(false).delete();
+    }
+
     private boolean night() {
         return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
@@ -226,6 +235,11 @@ public class MainActivity extends Activity {
 
     private void js(String code) {
         runOnUiThread(() -> { if (pageReady && web != null && !isDestroyed()) web.evaluateJavascript(code, null); });
+    }
+
+    /** Como js, pero si la página todavía está cargando lo ejecuta al terminar. */
+    private void jsSoon(String code) {
+        runOnUiThread(() -> { if (pageReady && web != null) web.evaluateJavascript(code, null); else pendingJs = pendingJs == null ? code : pendingJs + ";" + code; });
     }
 
     private void handle(Intent intent) {
@@ -241,6 +255,7 @@ public class MainActivity extends Activity {
         } catch (RuntimeException ignored) { }
         if (uri == null) return;
         if (!"content".equals(uri.getScheme()) || FilesProvider.AUTH.equals(uri.getAuthority())) { toast("No se pudo abrir ese archivo"); return; }
+        dropped = false;
         js("window.onIncoming&&onIncoming()");
         setDocument(uri, false);
     }
@@ -260,9 +275,12 @@ public class MainActivity extends Activity {
             try {
                 String id = docs.register(uri, name, persistable);
                 String code = "window.openFromApp&&openFromApp(" + JSONObject.quote(id) + "," + JSONObject.quote(name) + "," + size + ")";
-                runOnUiThread(() -> { if (pageReady && web != null) web.evaluateJavascript(code, null); else pendingJs = code; });
-            } catch (DocStore.NotPdf e) { toast("Ese archivo no es un PDF"); }
-            catch (Exception e) { toast("No se pudo abrir ese archivo"); }
+                if (dropped) return;
+                jsSoon(code);
+            } catch (Exception e) {
+                js("window.onIncomingEnd&&onIncomingEnd()");
+                if (!dropped) toast(e instanceof DocStore.NotPdf ? "Ese archivo no es un PDF" : "No se pudo abrir ese archivo");
+            }
         });
     }
 
@@ -308,7 +326,7 @@ public class MainActivity extends Activity {
             else if (req == CAMERA && out != null) {
                 // Android cerró la app con la cámara abierta: la foto se entrega a la página nueva
                 String code = "window.onOrphan&&onOrphan(" + JSONObject.quote(shot.getLastPathSegment()) + ")";
-                if (pageReady && web != null) web.evaluateJavascript(code, null); else pendingJs = code;
+                jsSoon(code);
             }
             chooser = null;
             shot = null;
@@ -320,27 +338,58 @@ public class MainActivity extends Activity {
                 try (InputStream in = docs.open(id)) { Backup.copy(in, out); }
             }, "Guardado en el teléfono");
         }
-        if (req == EXPORT && ok && data != null && data.getData() != null && backupJson != null) {
-            String json = backupJson;
-            List<String> ids = backupIds;
-            backupJson = null;
-            toast("Guardando la copia…");
-            writeTo(data.getData(), out -> {
-                int n = Backup.write(docs, json, ids, out);
-                if (n > 0) toast(n + (n == 1 ? " documento ya no estaba" : " documentos ya no estaban") + " en el teléfono y no se incluyó en la copia");
-            }, "Copia guardada");
-        }
+        if (req == EXPORT && !ok) backupFile(false).delete();
+        if (req == EXPORT && ok && data != null && data.getData() != null) export(data.getData());
         if (req == IMPORT && ok && data != null && data.getData() != null) {
             Uri from = data.getData();
-            toast("Restaurando…");
-            work.execute(() -> {
+            jsSoon("window.onBackup&&onBackup(true,'Restaurando… No cierres la app.')");
+            save.execute(() -> {
+                String json = null, why = null;
                 try (InputStream in = getContentResolver().openInputStream(from)) {
-                    String json = in == null ? null : Backup.read(docs, in);
+                    json = in == null ? null : Backup.read(docs, in);
                     // El texto pasa por JSONObject: así solo llega a la página como datos
-                    js("window.onRestore&&onRestore(" + (json == null ? "null" : safe(new JSONObject(json).toString())) + ")");
-                } catch (Exception e) { js("window.onRestore&&onRestore(null)"); }
+                    if (json != null) json = safe(new JSONObject(json).toString());
+                } catch (Backup.NoSpace e) { why = "No hay espacio en el teléfono para restaurar la copia"; }
+                catch (org.json.JSONException e) { why = "La copia está dañada"; }
+                catch (Exception e) { why = "No se pudo leer la copia: está incompleta o dañada"; }
+                jsSoon("window.onRestore&&onRestore(" + (json == null || why != null ? "null" : json) + "," + (why == null ? "null" : JSONObject.quote(why)) + ")");
             });
         }
+    }
+
+    private void export(Uri to) {
+        jsSoon("window.onBackup&&onBackup(true)");
+        exporting = true;
+        save.execute(() -> {
+            String say;
+            try {
+                backupFile(true).createNewFile();
+                JSONObject o;
+                try (InputStream in = new FileInputStream(backupFile(false))) {
+                    java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+                    Backup.copy(in, b);
+                    o = new JSONObject(b.toString("UTF-8"));
+                }
+                JSONArray a = o.getJSONArray("ids");
+                List<String> ids = new ArrayList<>();
+                for (int i = 0; i < a.length(); i++) ids.add(a.getString(i));
+                int n;
+                try (OutputStream out = getContentResolver().openOutputStream(to, "wt")) {
+                    if (out == null) throw new java.io.IOException();
+                    n = Backup.write(docs, o.getString("json"), ids, out);
+                }
+                say = n == 0 ? "Copia guardada" : "Copia guardada, pero " + n + (n == 1 ? " documento ya no estaba en el teléfono y no se incluyó" : " documentos ya no estaban en el teléfono y no se incluyeron");
+            } catch (Exception e) {
+                // Una copia a medias engaña: se borra
+                try { DocumentsContract.deleteDocument(getContentResolver(), to); } catch (Exception ignored) { }
+                say = "No se pudo guardar la copia. Revisa el espacio libre o la conexión e inténtalo de nuevo.";
+            }
+            backupFile(false).delete();
+            backupFile(true).delete();
+            exporting = false;
+            jsSoon("window.onBackup&&onBackup(false," + JSONObject.quote(say) + ")");
+            if (isDestroyed()) toast(say);
+        });
     }
 
     private interface Writer { void to(OutputStream out) throws Exception; }
@@ -400,6 +449,7 @@ public class MainActivity extends Activity {
         if (ttsState == 1) return;
         ttsState = 1;
         tts = new TextToSpeech(this, st -> runOnUiThread(() -> {
+            if (tts == null || isDestroyed()) return; // se cerró mientras arrancaba
             ttsState = st == TextToSpeech.SUCCESS ? 2 : 3;
             if (ttsState == 2) tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                 @Override public void onStart(String id) { }
@@ -546,6 +596,7 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void rename(String id, String name) { docs.rename(id, name); }
+        @JavascriptInterface public void cancelIncoming() { dropped = true; docs.cancelIncoming(); }
         @JavascriptInterface public void forget(String id) { docs.forget(id); }
 
         @JavascriptInterface
@@ -622,17 +673,16 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void exportAll(String json, String ids) {
-            List<String> l = new ArrayList<>();
-            try { JSONArray a = new JSONArray(ids); for (int i = 0; i < a.length(); i++) l.add(a.getString(i)); }
-            catch (Exception e) { return; }
+        public void exportAll(String json, String ids, String name) {
+            if (exporting) { toast("Ya se está guardando una copia"); return; }
+            try (OutputStream o = new FileOutputStream(backupFile(false))) {
+                o.write(new JSONObject().put("json", json).put("ids", new JSONArray(ids)).toString().getBytes("UTF-8"));
+            } catch (Exception e) { toast("No hay espacio para preparar la copia"); return; }
             runOnUiThread(() -> {
-                backupJson = json;
-                backupIds = l;
                 Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE);
                 i.setType("application/zip");
-                i.putExtra(Intent.EXTRA_TITLE, "Lector PDF copia.zip");
+                i.putExtra(Intent.EXTRA_TITLE, name);
                 try { startActivityForResult(i, EXPORT); } catch (Exception e) { toast("No hay dónde guardar la copia"); }
             });
         }

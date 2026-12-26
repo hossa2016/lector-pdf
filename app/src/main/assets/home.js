@@ -11,11 +11,20 @@ async function loadThumbs(){
   shelfSave();
 }
 function shelfPut(id,data){const{thumb,...x}=data;shelf[id]=Object.assign({page:1,marks:[],notes:{}},shelf[id],x,{t:Date.now()});if(thumb!==undefined)setThumb(id,thumb);shelfSave()}
-function shelfDrop(id){host.forget(id);idb.del("thumbs",id);idb.del("drafts","edit:"+id);idb.del("drafts","org:"+id);delete shelf[id];shelfSave()}
+/* La última «Página como imagen» es una copia sin contraseña: no se queda guardada */
+function dropShot(){const i=store.get("lastimg","");if(i)host.forget(i);store.set("lastimg","")}
+function shelfDrop(id){host.forget(id);dropShot();idb.del("thumbs",id);idb.del("drafts","edit:"+id);idb.del("drafts","org:"+id);delete shelf[id];shelfSave()}
 const noCover=d=>icon(d.lock?"lock":"file");
 const paper=d=>h("span",{class:"paper"+(d.thumb?"":" none")},d.thumb?h("img",{src:d.thumb,alt:""}):noCover(d));
 const kb=n=>n>1048576?(n/1048576).toFixed(1).replace(".",",")+" MB":Math.max(1,Math.round((n||0)/1024))+" KB";
 
+/* La versión 2.0 guardaba la portada de los PDF con contraseña. Se revisa una vez cada documento que no se ha vuelto a abrir */
+async function hideLocked(){
+  const k=[47,69,110,99,114,121,112,116];
+  for(const[id,d]of Object.entries(shelf)){if(d.lock!==undefined||!d.thumb)continue;let bad=true;
+    try{const u=await host.bytes(id);bad=false;let i=-1;while(!bad&&(i=u.indexOf(47,i+1))>-1){let j=1;while(j<8&&u[i+j]===k[j])j++;bad=j===8}}catch(e){}
+    if(shelf[id]!==d||d.lock!==undefined)continue;if(bad)setThumb(id,"");else d.lock=false;shelfSave();await tick()}
+}
 /* Dos colores de la portada: el dominante para el fondo y el segundo para tinta y botones.
    Si es blanco y negro se le asigna una pareja y la conserva */
 const PAIRS=[[205,225],[28,252],[160,190],[335,275],[262,250],[48,215]];

@@ -1,20 +1,42 @@
 "use strict";
 /* Imágenes a PDF y escáner. Cada imagen: {file, quad:[4 esquinas 0..1]|null, rot, look} */
 let C=null,K=null;
-/* Las fotos y sus ajustes quedan como borrador hasta crear el PDF */
-function draftShots(){clearTimeout(draftShots.t);draftShots.t=setTimeout(()=>{if(!C)return;C.list.length?idb.set("drafts","creator",{t:Date.now(),scan:C.scan,name:C.name,size:C.size,margin:C.margin,list:C.list.map(({file,quad,rot,look})=>({file,quad,rot,look}))}):idb.del("drafts","creator")},300)}
+/* Las fotos y sus ajustes quedan como borrador hasta crear el PDF. Cada foto se guarda una sola vez (shot:clave);
+   girar, recortar u ordenar solo cambia la lista. El borrador se borra al crear, descartar o quitar la última foto, nunca por estar la pantalla vacía */
+const shotKey=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+let shotQ=Promise.resolve();
+function draftShots(){clearTimeout(draftShots.t);draftShots.t=setTimeout(()=>{shotQ=shotQ.then(saveShots).catch(e=>console.warn(e))},300)}
+async function saveShots(){
+  const c=C;if(!c||c.loading)return;if(!c.list.length){if(c.saved)await clearShots();if(c.saved)c.saved.clear();return}
+  c.saved=c.saved||new Set();for(const it of c.list){if(c.saved.has(it.k))continue;await idb.set("drafts","shot:"+it.k,it.file);if(C!==c)return clearShots();c.saved.add(it.k)}
+  await idb.set("drafts","creator",{t:Date.now(),scan:c.scan,name:c.name,size:c.size,margin:c.margin,list:c.list.map(({k,quad,rot,look})=>({k,quad,rot,look}))});if(C!==c)return C?undefined:clearShots();
+  for(const k of[...c.saved])if(!c.list.some(x=>x.k===k)){c.saved.delete(k);await idb.del("drafts","shot:"+k)}
+}
+async function clearShots(){for(const k of await idb.keys("drafts")||[])if(k==="creator"||k.startsWith("shot:"))await idb.del("drafts",k)}
+function dropShotsDraft(){clearTimeout(draftShots.t);shotQ=shotQ.then(clearShots).catch(()=>{});return shotQ}
 async function fileCanvas(file,max){
   let bmp;try{bmp=await createImageBitmap(file,{imageOrientation:"from-image"})}catch(e){
     bmp=await new Promise((ok,no)=>{const i=new Image();const u=i.src=URL.createObjectURL(file);i.onload=()=>{URL.revokeObjectURL(u);ok(i)};i.onerror=()=>no(nice("No se pudo leer «"+file.name+"». Prueba con JPG o PNG."))})}
   const w=bmp.width,hh=bmp.height,k=Math.min(1,max/Math.max(w,hh)),c=h("canvas",{width:Math.max(1,Math.round(w*k)),height:Math.max(1,Math.round(hh*k))});
   const g=c.getContext("2d",{willReadFrequently:true});g.imageSmoothingQuality="high";g.drawImage(bmp,0,0,c.width,c.height);bmp.close&&bmp.close();c._big=Math.max(w,hh);return c;
 }
+/* Proporción alto/ancho real de una hoja fotografiada en perspectiva (Zhang y He, 2007), con el centro de la foto como eje.
+   Devuelve 0 si la foto está casi de frente o el cálculo no es fiable */
+function sheetRatio(q,w,hh){
+  const p=([x,y])=>[x-w/2,y-hh/2,1],X=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],D=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+  const m1=p(q[0]),m2=p(q[1]),m4=p(q[2]),m3=p(q[3]),k2=D(X(m1,m4),m3)/D(X(m2,m4),m3),k3=D(X(m1,m4),m2)/D(X(m3,m4),m2),n2=m2.map((v,i)=>k2*v-m1[i]),n3=m3.map((v,i)=>k3*v-m1[i]);
+  if(Math.abs(n2[2]*n3[2])<1e-3)return 0;const f2=-(n2[0]*n3[0]+n2[1]*n3[1])/(n2[2]*n3[2]),s=Math.max(w,hh);
+  if(!(f2>(s*.4)**2&&f2<(s*4)**2))return 0;const L=n=>Math.sqrt((n[0]*n[0]+n[1]*n[1])/f2+n[2]*n[2]);return L(n3)/L(n2);
+}
 /* Endereza el cuadrilátero q (en píxeles) a un rectángulo. Con mucha perspectiva los lados medidos engañan:
    si la forma se acerca a la de una hoja, se usa la proporción real (ratio) */
 function warp(src,q,ratio){
   const D=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),W=Math.max(8,Math.round(Math.max(D(q[0],q[1]),D(q[3],q[2]))));let H=Math.max(8,Math.round(Math.max(D(q[0],q[3]),D(q[1],q[2]))));
   const far=(a,b)=>Math.min(a,b)/Math.max(a,b)<.9;
-  if(ratio&&(far(D(q[0],q[1]),D(q[3],q[2]))||far(D(q[0],q[3]),D(q[1],q[2])))){const t=H>=W?ratio:1/ratio;if(Math.abs(H/W/t-1)<.3)H=Math.round(W*t)}
+  if(ratio&&(far(D(q[0],q[1]),D(q[3],q[2]))||far(D(q[0],q[3]),D(q[1],q[2])))){
+    // Si el cálculo reconoce una carta o una A4, manda sobre el tamaño de página elegido
+    const r=sheetRatio(q,src.width,src.height),std=[1.4142,1.2941].flatMap(v=>[v,1/v]).find(v=>r&&Math.abs(r/v-1)<.035);
+    const t=std||(H>=W?ratio:1/ratio);if(std||Math.abs(H/W/t-1)<.3)H=Math.round(W*t)}
   const [[x0,y0],[x1,y1],[x2,y2],[x3,y3]]=q,dx1=x1-x2,dx2=x3-x2,sx=x0-x1+x2-x3,dy1=y1-y2,dy2=y3-y2,sy=y0-y1+y2-y3,z=dx1*dy2-dx2*dy1;
   const g=(sx*dy2-dx2*sy)/z,k=(dx1*sy-sx*dy1)/z,a=x1-x0+g*x1,b=x3-x0+k*x3,d=y1-y0+g*y1,e=y3-y0+k*y3;
   const sw=src.width,sh=src.height,s=src.getContext("2d").getImageData(0,0,sw,sh).data,out=h("canvas",{width:W,height:H}),oc=out.getContext("2d",{willReadFrequently:true}),im=oc.createImageData(W,H),o=im.data;
@@ -60,11 +82,14 @@ async function process(it,max){
   return c;
 }
 async function startCreator(scan){
+  await shotQ;const d=await idb.get("drafts","creator");if(C||E||O||R||jobs.length||sheetOpen())return;
+  if(d&&d.list&&d.list.length){const v=await askDraft(d.list.length===1?"1 foto sin convertir en PDF":d.list.length+" fotos sin convertir en PDF");if(!v||C)return;if(v==="yes"){resumeCreator(d);return}dropShotsDraft()}
   C={list:[],scan,name:"",size:"letter",margin:0};show("creator");bars();drawCreator();await addImages(scan);
 }
 async function resumeCreator(d){
-  C={list:[],scan:d.scan,name:d.name,size:d.size,margin:d.margin};show("creator");bars();drawCreator();
-  await guard("Recuperando las fotos…",async say=>{let n=0;for(const x of d.list){await say(`Recuperando foto ${++n} de ${d.list.length}…`);try{const it={...x};it.pv=await process(it,420);C.list.push(it)}catch(e){console.error(e)}}});
+  C={list:[],scan:d.scan,name:d.name,size:d.size,margin:d.margin,loading:true,saved:new Set()};const c=C;let bad=0;show("creator");bars();drawCreator();
+  await guard("Recuperando las fotos…",async say=>{let n=0;for(const x of d.list){await say(`Recuperando foto ${++n} de ${d.list.length}…`);try{const it={...x};if(!it.file)it.file=await idb.get("drafts","shot:"+it.k);if(it.k)c.saved.add(it.k);else it.k=shotKey();it.pv=await process(it,420);if(C!==c)return;C.list.push(it)}catch(e){console.error(e);bad++}}});
+  if(C!==c)return;C.loading=false;if(bad)toast(bad===1?"Una foto no se pudo recuperar":bad+" fotos no se pudieron recuperar",4000);
   drawCreator();
 }
 async function addImages(cam){
@@ -74,13 +99,13 @@ async function takeImages(files,cam){
   let last=null;
   await guard("Preparando imágenes…",async say=>{let n=0,bad=0;
     for(const file of files){if(files.length>1)await say(`Preparando imagen ${++n} de ${files.length}…`);
-      const it={file,quad:null,rot:0,look:cam?"doc":"photo"};
+      const it={k:shotKey(),file,quad:null,rot:0,look:cam?"doc":"photo"};
       try{if(cam)it.quad=findSheet(await fileCanvas(file,700));it.pv=await process(it,420);C.list.push(it);last=it}catch(e){console.error(e);bad++}}
     if(bad)toast(bad===1?"Una imagen no se pudo leer":bad+" imágenes no se pudieron leer",4000)},"",true);
   drawCreator();
   if(cam&&last)toast(last.quad?"Hoja detectada y recortada. Tócala para ajustarla.":"No se detectó el borde de la hoja. Toca la foto para recortarla.",4000);
 }
-function dropImage(it){const old=C.list;C.list=old.filter(x=>x!==it);drawCreator();toast("Imagen quitada",7000,["Deshacer",()=>{if(C){C.list=old;drawCreator()}}])}
+function dropImage(it){const c=C,old=C.list;C.list=old.filter(x=>x!==it);drawCreator();toast("Imagen quitada",7000,["Deshacer",()=>{if(C!==c)return;if(K){K=null;show("creator")}C.list=putBack(C.list,old);drawCreator()}])}
 function drawCreator(){
   $("#cmake").disabled=!C.list.length;
   $("#cgrid").replaceChildren(...C.list.map((it,i)=>{const c=h("div",{class:"cell"},h("button",{class:"face","aria-label":"Ajustar imagen "+(i+1),on:{click:()=>openCrop(it)}},it.pv),h("div",{class:"cap"},h("span",{class:"n"},i+1),h("span",{class:"grip","aria-label":"Arrastrar para ordenar"},icon("grip"))));c._it=it;return c}));
@@ -95,6 +120,12 @@ const of=(r,p)=>to((360-r)%360,p);
 async function openCrop(it){
   $("#msg").classList.remove("show");
   await guard("Abriendo imagen…",async()=>{const c=await fileCanvas(it.file,1400);K={it,src:c,q:(it.quad||[[0,0],[1,0],[1,1],[0,1]]).map(p=>[...p]),look:it.look,rot:it.rot};show("crop");viewCrop()});
+}
+/* Salir del recorte: si se cambió algo, pregunta */
+async function leaveCrop(){
+  const k=K;if(!k)return;const q=k.it.quad||[[0,0],[1,0],[1,1],[0,1]],same=k.look===k.it.look&&k.rot===k.it.rot&&k.q.every((p,i)=>Math.abs(p[0]-q[i][0])+Math.abs(p[1]-q[i][1])<.002);
+  if(!same&&!(await ask("¿Descartar los ajustes?","Cambiaste el recorte, el giro o el filtro de esta imagen.","Descartar","bad")))return;
+  if(K===k){K=null;show("creator");drawCreator()}
 }
 /* Prepara lo que se ve: la foto con el filtro y el giro elegidos */
 function viewCrop(){

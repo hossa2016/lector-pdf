@@ -1,4 +1,4 @@
-"""Cada fallo que encontró la auditoría tiene aquí su prueba. Uso: python3 regresion.py <carpeta con los PDF>"""
+"""Fallos que encontraron las auditorías y que no deben volver. Uso: python3 regresion.py <carpeta con los PDF>"""
 import base64, functools, http.server, os, re, subprocess, sys, threading
 from playwright.sync_api import sync_playwright
 AQUI = os.path.dirname(os.path.abspath(__file__)); os.chdir(sys.argv[1])
@@ -7,7 +7,7 @@ class Q(http.server.SimpleHTTPRequestHandler):
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Q, directory=os.path.join(AQUI, "../app/src/main/assets")))
 threading.Thread(target=srv.serve_forever, daemon=True).start(); URL = f"http://127.0.0.1:{srv.server_port}"
 MOCK = """window.__f={};window.__log=[];let tk=0,buf=[];
-window.Android={isNight:()=>false,bars(){},pick(){},rename(){},forget(i){__log.push('forget '+i)},hush(){},copy(){},share(){},saveAs(){},toggleFull(){},print(){},prune(j){__log.push('prune '+j)},dropShots(){},openUrl(u){__log.push('url '+u)},version:()=>'x',exportAll(j){window.__bk=j},importAll(){},
+window.Android={isNight:()=>false,bars(){},pick(){},rename(i,n){__log.push('rename '+i+' '+n)},forget(i){__log.push('forget '+i)},hush(){},copy(){},share(){},saveAs(){},toggleFull(){},print(){},prune(j){__log.push('prune '+j)},dropShots(){},openUrl(u){__log.push('url '+u)},version:()=>'x',exportAll(j){window.__bk=j},cancelIncoming(){__log.push('alto')},importAll(){},
 saveBegin(){buf=[];return 't'+(++tk)},saveChunk(t,d){buf.push(Uint8Array.from(atob(d),c=>c.charCodeAt(0)));return true},saveEnd(){const id='n'+tk+'x';__f[id]=new Blob(buf);return id},
 speak(){},ocr(id){window.__ocr=id}};
 const of=fetch;window.fetch=(u,o)=>{const m=String(u).match(/\\/doc\\/(\\w+)/);return m&&__f[m[1]]?Promise.resolve(new Response(__f[m[1]])):of(u,o)};"""
@@ -53,12 +53,12 @@ with sync_playwright() as p:
     msg = lambda: g.inner_text("#msg")
 
     # Contraseña: proteger, abrir, editar, quitar
-    abre("completo.pdf"); g.click("#rmore"); B("Proteger con contraseña"); g.fill("#sheet input >> nth=0", "clave"); g.fill("#sheet input >> nth=1", "clave"); B("Proteger"); listo(); saca("r_prot.pdf")
-    e = sh("qpdf", "--password=clave", "--show-encryption", "r_prot.pdf"); ok("protege con AES-256 y permite todo al dueño", "AESv3" in e and "not allowed" not in e, e)
+    abre("completo.pdf"); g.click("#rmore"); B("Proteger con contraseña"); g.fill("#sheet input >> nth=0", "clave ñ 1"); g.fill("#sheet input >> nth=1", "clave ñ 1"); B("Proteger"); listo(); saca("r_prot.pdf")
+    e = sh("qpdf", "--password=clave ñ 1", "--show-encryption", "r_prot.pdf"); ok("protege con AES-256 y permite todo al dueño", "AESv3" in e and "not allowed" not in e, e)
     ok("la portada de un protegido no queda guardada", g.evaluate("(()=>{const d=Object.values(shelf).find(d=>/protegido/.test(d.name));return d.lock&&!d.thumb})()"))
-    B("Abrir"); g.fill("#sheet input", "clave"); B("Abrir"); espera("R&&R.pdf._pw&&!jobs.length"); w(500); g.click("#rbot button:nth-child(2)"); w(400); ok("se puede editar", g.evaluate("!!E"), msg()); g.click("#eclose"); w(300)
+    B("Abrir"); g.fill("#sheet input", "clave ñ 1"); B("Abrir"); espera("R&&R.pdf._pw&&!jobs.length"); w(500); g.click("#rbot button:nth-child(2)"); w(400); ok("se puede editar", g.evaluate("!!E"), msg()); g.click("#eclose"); w(300)
     g.click("#rmore"); B("Quitar contraseña"); B("Quitar"); listo(); saca("r_libre.pdf"); t = raw("r_libre.pdf"); ok("quitar contraseña conserva índice y campos", "/Outlines" in t and "VALOR-3" in t and "not encrypted" in sh("qpdf", "--show-encryption", "r_libre.pdf")); inicio()
-    llega("prot.pdf"); g.wait_for_selector("#sheet input"); B("Cancelar"); w(500); ok("cancelar la contraseña lo dice claro", "falta la contraseña" in msg(), msg())
+    llega("prot.pdf"); g.wait_for_selector("#sheet input"); w(400); B("Cancelar"); w(500); ok("cancelar la contraseña lo dice claro", "falta la contraseña" in msg(), msg())
 
     # Extraer no deja nada oculto
     abre("completo.pdf"); g.click("#rmore"); g.click('#sheet >> text="Organizar páginas"'); g.wait_for_selector("#ogrid .cell"); w(400); g.click("#ogrid .cell:nth-child(1) .face"); g.click('#oacts >> text="Extraer"'); listo(); saca("r_ext.pdf"); t = raw("r_ext.pdf")
@@ -120,5 +120,65 @@ with sync_playwright() as p:
     # Copia de todo
     g.click("#happ"); B("Guardar copia de todo"); B("Elegir dónde"); n = g.evaluate("Object.keys(shelf).length"); g.evaluate("()=>{const j=JSON.parse(__bk);shelf={};onRestore(j)}"); w(400); ok("la copia de todo se restaura", n > 5 and g.evaluate("Object.keys(shelf).length") == n)
     ok("limpia copias internas sin dueño", g.evaluate("__log.some(x=>x.startsWith('prune'))"))
+    def elige(boton, archivos):
+        with g.expect_file_chooser() as fc: g.click(boton)
+        fc.value.set_files(archivos)
+    Q = "#quick button:nth-child(%d)"
+    def recarga(): w(700); g.reload(); w(300)
+    # --- Segunda auditoría ---
+    # Fotos: posponer no las borra, y se ofrecen al volver a entrar
+    inicio(); w(400); elige(Q % 2, ["foto1.jpg", "foto2.png"]); espera("C&&C.list.length==2&&!jobs.length"); recarga(); g.wait_for_selector('#sheet >> text="Seguir"'); w(500); g.touchscreen.tap(195, 40); w(500)
+    n = "(async()=>{const d=await idb.get('drafts','creator');return d?d.list.length:0})()"
+    g.click(Q % 3); g.wait_for_selector('#sheet >> text="Seguir"'); ok("al volver a «Escanear» ofrece las fotos pendientes", "2 fotos" in g.inner_text("#sheet"), g.inner_text("#sheet")); w(400); g.touchscreen.tap(195, 40); w(500); ok("  posponer otra vez no las borra", g.evaluate(n) == 2 and g.evaluate("screen()") == "home", g.evaluate(n))
+    g.evaluate("()=>{const f=window.process;window.process=async(...a)=>{await new Promise(r=>setTimeout(r,1500));return f(...a)}}"); g.click(Q % 2); w(400); B("Seguir"); w(700); ok("mientras se recuperan siguen guardadas", g.evaluate(n) == 2); g.reload(); g.wait_for_selector('#sheet >> text="Seguir"'); B("Seguir"); espera("C&&C.list.length==2&&!jobs.length"); ok("  aunque la app se cierre otra vez", True)
+    # Girar no vuelve a escribir las fotos; deshacer no toca lo posterior
+    w(600); g.evaluate("()=>{window.__w=[];const s=idb.set;idb.set=function(a,k,v){__w.push(k);return s.call(this,a,k,v)}}"); g.click("#cgrid .face >> nth=0"); w(900); g.click('#kacts >> text="Girar"'); w(300); g.click("#kback"); w(400); ok("salir del recorte con cambios pregunta", "Descartar los ajustes" in g.inner_text("#sheet")); B("Cancelar"); g.click("#kok"); w(1300); ok("girar no reescribe las fotos", g.evaluate("__w.join()") == "creator", g.evaluate("__w.join()"))
+    k = g.evaluate("C.list.map(x=>x.k)"); g.evaluate("dropImage(C.list[0])"); w(300); g.evaluate("(async()=>{await takeImages([C.list[0].file],false)})()"); w(300); g.click('#msg >> text="Deshacer"'); w(300)
+    ok("deshacer conserva la foto añadida después", g.evaluate("C.list.length") == 3 and g.evaluate("C.list[0].k") == k[0], g.evaluate("C.list.map(x=>x.k)")); inicio(); w(700); ok("descartar limpia todas las fotos guardadas", g.evaluate("(async()=>(await idb.keys('drafts')).filter(k=>/shot|creator/.test(k)).length)()") == 0)
+    # Edición a medias, volviendo desde otra app
+    i = abre("diapos.pdf", "udia"); g.evaluate("(async()=>{await startEdit();edit(()=>{E.items=[{id:1,p:1,type:'text',x:50,y:60,text:'A',size:20,color:'#111111'}]})})()"); recarga(); w(500); g.evaluate("closeSheet()"); abre("diapos.pdf", "udia"); g.click("#rbot button:nth-child(2)"); g.wait_for_selector('#sheet >> text="Seguir"'); B("Seguir"); w(300); ok("Editar ofrece los cambios pendientes", g.evaluate("E&&E.items.length") == 1); inicio()
+    abre("largo.pdf", "ulargo"); g.evaluate("void startOrganize()"); espera("O&&!jobs.length"); w(300); g.evaluate("(()=>{O.sel.add(O.list[0]);mark()})()"); g.click('#oacts >> text="Borrar"'); w(200); g.evaluate("(()=>{const x=O.list.splice(5,1)[0];O.list.push(x);chg()})()"); g.click('#msg >> text="Deshacer"'); w(700)
+    ok("deshacer un borrado conserva lo que moviste después", g.evaluate("O.list.length==120&&O.list[0].n==1&&O.list.at(-1).n==7"), g.evaluate("[O.list.length,O.list[0].n,O.list.at(-1).n]")); ok("  y el borrador queda al día", g.evaluate("(async()=>(await idb.get('drafts','org:ulargo')).list.length)()") == 120); inicio()
+    # Cancelar «Unir» a medias no deja entrar una parte
+    g.evaluate("()=>{const f=addSource;addSource=async(...a)=>{await f(...a);await new Promise(r=>setTimeout(r,700))}}"); elige(Q % 4, ["completo.pdf", "otro.pdf", "diapos.pdf"]); w(900); g.click("#bcancel"); espera("!jobs.length"); w(300); ok("cancelar «Unir» vuelve al inicio sin nada", g.evaluate("screen()=='home'&&!O"), g.evaluate("screen()")); g.reload(); w(900)
+    # Cancelar tarde: mientras guarda ya no se puede
+    abre("completo.pdf", "ucompl"); g.evaluate("()=>{const f=host.save;host.save=async(...a)=>{await new Promise(r=>setTimeout(r,900));return f(...a)}}"); g.click("#rmore"); B("Numerar páginas"); B("Numerar"); espera("jobs.length&&!jobs[0].can"); ok("al guardar ya no ofrece cancelar", not g.is_visible("#bcancel")); ok("  y lo de atrás queda quieto para TalkBack", g.evaluate("document.querySelector('#reader').inert")); g.evaluate("onBack()"); listo(); ok("  la copia se entrega", True); g.evaluate("closeSheet()"); g.reload(); w(900)
+    # Restaurar no pisa lo nuevo, y Java conoce el nombre
+    g.evaluate("closeSheet()"); r = g.evaluate("(()=>{const id='ucompl',d=shelf[id];d.notes={1:'vieja'};d.marks=[2];const j=JSON.parse(JSON.stringify({v:1,shelf:{...shelf,cnuevo:{...d,name:'Nuevo.pdf'}},signs:[]}));d.notes={1:'nueva'};d.marks=[3];j.shelf[id].notes[2]='solo en la copia';onRestore(j);return[shelf[id].notes[1],shelf[id].notes[2],shelf[id].marks.join(),__log.includes('rename cnuevo Nuevo.pdf')]})()"); ok("restaurar conserva lo nuevo y suma lo que falta", r == ["nueva", "solo en la copia", "2,3", True], r); w(300)
+    for v in ("null", "{v:1,shelf:null}", "null,'La copia está dañada'"): g.evaluate("onRestore(" + v + ")"); w(150); ok("  copia mala: lo dice (" + v + ")", "copia" in msg(), msg())
+    # Dos facturas distintas de la misma plantilla
+    import pikepdf
+    for k, t in ((1, "UNO"), (2, "DOS")):
+        z = pikepdf.new(); z.add_blank_page(page_size=(300, 300)); z.pages[0].Contents = pikepdf.Stream(z, f"% {t}".encode()); z.save(f"_f{k}.pdf", static_id=True, compress_streams=False)
+    abre("_f1.pdf", "ufa1"); g.evaluate("shelf.ufa1.notes={1:'pagada'};shelfSave()"); abre("_f2.pdf", "ufa2"); ok("dos PDF distintos con el mismo identificador no se mezclan", g.evaluate("shelf.ufa1&&!shelf.ufa2.notes[1]&&shelf.ufa1.fp==shelf.ufa2.fp"), g.evaluate("[shelf.ufa1&&shelf.ufa1.fp,shelf.ufa2.fp]"))
+    abre("_f1.pdf", "ufa3"); ok("  y el mismo archivo por otra vía sí conserva sus notas", g.evaluate("!shelf.ufa1&&shelf.ufa3.notes[1]=='pagada'"))
+    g.evaluate("(()=>{shelf.cpropia=shelf.ufa3;delete shelf.ufa3})()"); docs["cpropia"] = docs["ufa3"]; inicio(); llega("_f1.pdf", "ufa4"); espera("R&&!jobs.length"); ok("una copia propia no se cambia por un enlace", g.evaluate("R.id=='cpropia'&&!shelf.ufa4&&__log.includes('forget ufa4')"), g.evaluate("R.id"))
+    # PDF que llega de la nube: se puede cancelar
+    inicio(); g.evaluate("onIncoming()"); w(200); g.click("#bcancel"); w(300); ok("recibir un PDF se puede cancelar", g.evaluate("!jobs.length&&__log.includes('alto')")); g.evaluate("onIncoming()"); w(100); abre("diapos.pdf", "udia"); ok("  y si llega, se abre", True)
+    # Portada de un protegido de la 2.0
+    inicio(); docs["cviejo"] = open("prot.pdf", "rb").read(); g.evaluate("(()=>{shelfPut('cviejo',{name:'v.pdf',size:1,pages:1});setThumb('cviejo','data:image/png;base64,iVBORw0KGgo=');delete shelf.cviejo.lock;return hideLocked()})()"); ok("borra la portada guardada de un PDF con contraseña", g.evaluate("!shelf.cviejo.thumb"))
+    # Escribir con el teclado abierto: el campo siempre a la vista
+    ver = "(()=>{const f=document.activeElement.getBoundingClientRect(),e=document.querySelector('#sheet .row'),r=e.getBoundingClientRect(),s=document.querySelector('#sheet').getBoundingClientRect(),b=getComputedStyle(e).position=='sticky'?r.top:s.bottom;return[document.activeElement.tagName,Math.min(f.bottom,b)-Math.max(f.top,s.top),f.height]})()"
+    abre("largo.pdf", "ulargo")
+    for an, al, h2, fs in ((800, 360, 170, 1), (800, 360, 230, 1), (360, 800, 400, 1.3), (320, 700, 330, 1)):
+        g.set_viewport_size({"width": an, "height": al}); g.evaluate(f"onFont({fs})")
+        for q in ("editNote(1)", "watermark()", "protect()"):
+            g.evaluate("void " + q); w(450); g.set_viewport_size({"width": an, "height": h2}); w(400); v = g.evaluate(ver); ok(f"campo visible, {q} en {an}x{h2} letra {fs}", v[0] in ("INPUT", "TEXTAREA") and v[1] >= min(v[2] * .7, 60), v); g.evaluate("closeSheet()"); g.set_viewport_size({"width": an, "height": al}); w(100)
+    g.set_viewport_size({"width": 360, "height": 740}); g.evaluate("onFont(1.3)"); inicio(); ok("el filtro se puede usar con letra grande", g.evaluate("document.querySelector('#filter').getBoundingClientRect().width") > 120)
+    g.set_viewport_size({"width": 800, "height": 360}); g.evaluate("onFont(1)"); w(300); ok("acostado, «Seguir leyendo» no queda tapado", g.evaluate("document.querySelector('.go').getBoundingClientRect().bottom<=document.querySelector('#quick').getBoundingClientRect().top"), g.evaluate("[document.querySelector('.go').getBoundingClientRect().bottom,document.querySelector('#quick').getBoundingClientRect().top]")); g.set_viewport_size({"width": 390, "height": 800})
+    # Lector: barras, contador con teclado, búsqueda
+    g.evaluate("shelf.ulargo.page=1"); abre("largo.pdf", "ulargo"); g.evaluate("goTo(1,false);sc.scrollTop=0"); y = lambda: g.evaluate("P[1].el.getBoundingClientRect().top"); y0 = y(); g.touchscreen.tap(195, 500); w(600); y1 = y(); c1 = g.evaluate("document.body.classList.contains('calm')"); g.touchscreen.tap(195, 500); w(600); ok("la hoja no salta al esconder las barras, ni al principio", c1 and abs(y1 - y0) < 2 and abs(y() - y0) < 2, [y0, y1, y()])
+    g.evaluate("goTo(5,false)"); w(1100); g.evaluate("sc.scrollTop+=4000"); w(300); ok("el contador sigue a la hoja con teclado o TalkBack", g.evaluate("R.cur") > 7, g.evaluate("R.cur")); g.evaluate("sc.scrollTop=sc.scrollHeight"); w(500); ok("al llegar abajo marca la última página", g.evaluate("R.cur") == 120)
+    abre("bajas.pdf"); g.evaluate("sc.scrollTop=sc.scrollHeight"); w(500); ok("  también si las últimas hojas son bajitas", g.evaluate("R.cur") == 12, g.evaluate("R.cur"))
+    g.evaluate("()=>{const f=R.pdf.getPage.bind(R.pdf);R.pdf.getPage=n=>n==3?Promise.reject(new Error('rota')):f(n);R.text=[];R.flat=[]}"); g.click("#rsearch"); g.fill("#q", "baja"); g.click("#go"); w(900); ok("una página ilegible no detiene la búsqueda", "de 11" in g.inner_text("#res"), g.inner_text("#res")); abre("largo.pdf", "ulargo")
+    g.click("#rsearch"); g.fill("#q", "hoja 77"); g.click("#go"); w(700); g.click("#rsearch"); w(100); g.click("#rsearch"); ok("al reabrir la búsqueda no quedan resultados muertos", g.inner_text("#res") == ""); g.click("#go"); w(500); ok("  y buscar otra vez funciona", "1 de" in g.inner_text("#res")); g.click("#rsearch")
+    ok("nombres largos: el paréntesis se cierra", g.evaluate("copyName('x'.repeat(140)+'.pdf','marca de agua')").endswith("(marca de agua).pdf"))
+    # Voz: otra app pide el sonido
+    g.evaluate("sayStart()"); w(400); g.evaluate("onAudioLost()"); ok("si otra app pide el sonido, la lectura se pausa", g.evaluate("S&&!S.on")); g.evaluate("sayStop()")
+    g.click("#rmore"); B("Proteger con contraseña"); g.fill("#sheet input >> nth=0", "corta"); g.fill("#sheet input >> nth=1", "corta"); B("Proteger"); ok("rechaza claves cortas", "8 caracteres" in g.inner_text("#sheet .err")); g.evaluate("closeSheet()")
+    # Firma: borrar una guardada no pierde la que se dibuja; el aviso de «sin guardar» no pasa a otra ventana
+    g.evaluate("(async()=>{store.set('signs',[{u:'data:image/png;base64,iVBORw0KGgo=',w:9,h:9}]);await startEdit();signSheet({ink:0,lines:[[[10,10],[90,60]]]})})()"); w(500); g.click("#sheet .del"); w(400); B("Borrar"); w(400); ok("borrar una firma guardada conserva la que dibujas", g.evaluate("sheet.dirty&&document.querySelectorAll('.sigs .del').length==0")); g.evaluate("closeSheet()"); inicio()
+    abre("largo.pdf", "ulargo"); g.evaluate("void editNote(1)"); w(400); g.fill("#sheet textarea", "hola"); g.touchscreen.tap(195, 40); w(100); B("Guardar nota"); g.click("#rmore"); w(3600); ok("el aviso de «sin guardar» no pasa a otra ventana", not g.evaluate("sheet.dirty")); g.evaluate("closeSheet()")
+    abre("comparte.pdf", "ucomp"); g.evaluate("(async()=>{await startEdit();edit(()=>{E.items=[{id:1,p:2,type:'rect',x:50,y:300,w:300,h:240,color:'#ffffff'}]})})()"); w(300); g.click("#esave"); B("Eliminar de verdad"); listo(); saca("r_foto.pdf"); t = raw("r_foto.pdf"); ok("«Eliminar de verdad» borra también la foto original", "FOTO-2" not in t and "FOTO-1" in t and "PAGINA-2" not in t); g.evaluate("closeSheet()")
     br.close()
 print("ERRORES", errs); sys.exit(1 if malos or errs else 0)

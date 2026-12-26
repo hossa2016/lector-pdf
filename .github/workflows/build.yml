@@ -42,13 +42,17 @@ jobs:
           gradle-version: "8.9"
       - name: Compilar
         env:
-          LLAVE_BASE64: ${{ secrets.LLAVE_BASE64 }}
-          LLAVE_CLAVE: ${{ secrets.LLAVE_CLAVE }}
-          LLAVE_ALIAS: ${{ secrets.LLAVE_ALIAS }}
+          # La llave privada solo se entrega a la rama que publica
+          LLAVE_BASE64: ${{ github.ref == 'refs/heads/main' && secrets.LLAVE_BASE64 || '' }}
+          LLAVE_CLAVE: ${{ github.ref == 'refs/heads/main' && secrets.LLAVE_CLAVE || '' }}
+          LLAVE_ALIAS: ${{ github.ref == 'refs/heads/main' && secrets.LLAVE_ALIAS || '' }}
+          LLAVE_PROPIA: ${{ vars.LLAVE_PROPIA }}
         run: |
           if [ -n "$LLAVE_BASE64" ]; then
             printf %s "$LLAVE_BASE64" | base64 -d > "$RUNNER_TEMP/llave.p12"
             export LLAVE_ARCHIVO="$RUNNER_TEMP/llave.p12"
+          elif [ "$LLAVE_PROPIA" = "si" ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            echo "Falta la llave propia: no se publica con la antigua"; exit 1
           fi
           gradle :app:assembleRelease --no-daemon
           rm -f "$RUNNER_TEMP/llave.p12"
@@ -60,7 +64,7 @@ jobs:
           grep -E "^package|uses-permission|debuggable" /tmp/apk.txt
           if grep -q "android.permission.INTERNET" /tmp/apk.txt; then echo "La APK pide internet"; exit 1; fi
           if grep -q "application-debuggable" /tmp/apk.txt; then echo "La APK es depurable"; exit 1; fi
-          "$T/apksigner" verify LectorPDF.apk
+          "$T/apksigner" verify --print-certs LectorPDF.apk | grep -E "DN|SHA-256"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: LectorPDF
@@ -79,4 +83,4 @@ jobs:
       - name: Publicar en Releases
         run: |
           gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n LectorPDF
-          gh release create "v2.1-build$GITHUB_RUN_NUMBER" LectorPDF.apk -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Lector PDF 2.1 (build $GITHUB_RUN_NUMBER)" --notes "Descarga LectorPDF.apk e instálala encima de la anterior."
+          gh release create "v2.2-build$GITHUB_RUN_NUMBER" LectorPDF.apk -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Lector PDF 2.2 (build $GITHUB_RUN_NUMBER)" --notes "Descarga LectorPDF.apk e instálala encima de la anterior."

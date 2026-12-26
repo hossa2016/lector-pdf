@@ -8,7 +8,7 @@ function moreMenu(){
     ["lock",R.pdf._pw?"Quitar contraseña":"Proteger con contraseña",protect],
     ["shrink","Reducir tamaño",shrink],["images","Página como imagen",pageImage],["info","Quitar datos del autor",cleanMeta,"Nombre, programa y fechas guardados dentro del PDF"],
     AN&&["print","Imprimir",()=>AN.print(R.id)],["share","Compartir",()=>host.share(R.id)],["save","Guardar en el teléfono",()=>host.saveAs(R.id)],
-    ["full","Pantalla completa",()=>{if(AN)AN.toggleFull();else document.documentElement.requestFullscreen().catch(()=>{});document.body.classList.add("calm")}]]);
+    ["full","Pantalla completa",()=>{if(AN)AN.toggleFull();else document.documentElement.requestFullscreen().catch(()=>{});calm(true)}]]);
 }
 const range=n=>Array.from({length:n},(_,i)=>i+1);
 async function watermark(){
@@ -27,13 +27,14 @@ async function protect(){
   if(r.pdf._pw){if(!(await ask("Quitar contraseña","Se crea una copia que cualquiera podrá abrir.","Quitar")))return;
     delivered(await remake("sin contraseña",async()=>{},{sealed:false,wipes:true}));return}
   const inp=l=>h("input",{type:"password",autocomplete:"new-password","aria-label":l}),a=inp("Contraseña"),b=inp("Repite la contraseña"),err=h("p",{class:"err",role:"alert"});
-  const go=()=>{const v=a.value,m=!v?"Escribe una contraseña":!latin(v)?"Usa solo letras, números y signos comunes":v.length<4?"Usa al menos 4 caracteres":v!==b.value?"Las dos contraseñas no coinciden":"";if(m){err.textContent=m;return}closeSheet(v)};
+  const go=()=>{const v=a.value,m=!v?"Escribe una contraseña":v.length<8?"Usa al menos 8 caracteres; una frase corta es más fácil de recordar":v!==b.value?"Las dos contraseñas no coinciden":"";if(m){err.textContent=m;return}closeSheet(v)};
   b.onkeydown=e=>{if(e.key==="Enter")go()};setTimeout(()=>a.focus(),60);
-  const pw=await sheet(h("h3",null,"Proteger con contraseña"),h("p",null,"Anótala: si la olvidas, no hay forma de recuperarla. Tu original sigue sin contraseña."),h("label",null,"Contraseña"),a,h("label",null,"Repítela"),b,err,h("div",{class:"row"},act("Cancelar",null),h("button",{class:"b pri",on:{click:go}},"Proteger")));if(!pw)return;
-  delivered(await remake("protegido",async doc=>{lockDoc(await pdfLib(),doc,pw);doc._secret=true},{sealed:false,wipes:true,note:"Quien tenga la contraseña podrá leerlo, imprimirlo y editarlo."}));
+  const pw=await sheet(h("h3",null,"Proteger con contraseña"),h("p",null,"Usa 8 caracteres o más. Anótala: si la olvidas, no hay forma de recuperarla. Tu original sigue sin contraseña."),h("label",null,"Contraseña"),a,h("label",null,"Repítela"),b,err,h("div",{class:"row"},act("Cancelar",null),h("button",{class:"b pri",on:{click:go}},"Proteger")));if(!pw)return;
+  const rules=await authorRules(r.pdf);
+  delivered(await remake("protegido",async doc=>{await lockDoc(await pdfLib(),doc,pw,rules||undefined);doc._secret=true},{sealed:false,wipes:true,note:rules?"Se conservan los límites que puso su autor.":"Quien tenga la contraseña podrá leerlo, imprimirlo y editarlo."}));
 }
 async function cleanMeta(){
-  if(!(await ask("Quitar datos del autor","Se crea una copia sin autor, título interno, programa ni fechas. El contenido de las páginas no cambia.","Quitar datos")))return;
+  if(!(await ask("Quitar datos del autor","Se crea una copia sin autor, título interno, programa ni fechas, y sin el nombre de quien escribió cada comentario. No revisa los archivos adjuntos ni lo que se lee en las páginas.","Quitar datos")))return;
   delivered(await remake("sin datos",async doc=>pdfTools(await pdfLib()).anonymize(doc),{wipes:true}));
 }
 async function shrink(){
@@ -48,8 +49,8 @@ async function shrink(){
   delivered(o);
 }
 async function pageImage(){
-  const r=R,n=r.cur,old=store.get("lastimg","");if(old)host.forget(old);
-  const id=await guard("Creando imagen…",async()=>host.save(baseName(r.name).slice(0,90)+" - pág "+n+".jpg",await blobBytes(await toBlob(await drawPage(r.pdf,n,2200),"image/jpeg",.92))));if(!id)return;store.set("lastimg",id);
+  const r=R,n=r.cur;dropShot();
+  const id=await guard("Creando imagen…",async()=>host.save(baseName(r.name).slice(0,90)+" - pág "+n+".jpg",await blobBytes(await toBlob(await drawPage(r.pdf,n,2200),"image/jpeg",.92))));if(!id)return;store.set("lastimg",id);store.set("lastimgt",Date.now());
   await sheet(h("h3",null,"Página "+n+" como imagen"),h("div",{class:"row"},act("Guardar en el teléfono",()=>host.saveAs(id)),act("Compartir",()=>host.share(id),"pri")));
 }
 /* Reconocer texto (ML Kit, dentro del teléfono) */
@@ -77,17 +78,23 @@ function appMenu(){
 }
 async function backup(){
   if(!(await ask("Guardar copia de todo","Se crea un archivo ZIP con tus documentos, notas, marcas y firmas. No lleva contraseña: guárdalo en un lugar seguro.","Elegir dónde")))return;
-  AN.exportAll(JSON.stringify({v:1,shelf,signs:store.get("signs",[])}),JSON.stringify(Object.keys(shelf)));
+  AN.exportAll(JSON.stringify({v:1,shelf,signs:store.get("signs",[])}),JSON.stringify(Object.keys(shelf)),"Lector PDF copia "+new Date().toLocaleDateString("sv-SE")+".zip");
 }
+/* Mientras se escribe la copia no se debe cerrar la app: se dice en grande hasta que termina */
+let bkDone=null;
+window.onBackup=(on,text)=>{if(on){guard(text||"Guardando la copia… No cierres la app.",()=>new Promise(r=>bkDone=r))}else{bkDone&&bkDone();bkDone=null;if(text)setTimeout(()=>toast(text,5000),60)}};
 /* Java ya dejó los documentos en su sitio; aquí se suman los datos */
-window.onRestore=async d=>{
-  if(!d||d.v!==1||typeof d.shelf!=="object"){toast("Ese archivo no es una copia de Lector PDF",4000);return}
-  let n=0;for(const[id,x]of Object.entries(d.shelf)){if(!/^[a-z0-9]{1,64}$/.test(id)||typeof x!=="object"||!x)continue;
+window.onRestore=async(d,why)=>{
+  onBackup(false);
+  if(why||!d||d.v!==1||!d.shelf||typeof d.shelf!=="object"){setTimeout(()=>toast(why||"Ese archivo no es una copia de Lector PDF",5000),60);return}
+  let n=0,had=0;for(const[id,x]of Object.entries(d.shelf)){if(!/^[a-z0-9]{1,64}$/.test(id)||typeof x!=="object"||!x)continue;
     const nums=a=>(Array.isArray(a)?a:[]).filter(Number.isInteger),notes={};for(const k in x.notes||{})if(+k>0)notes[+k]=String(x.notes[k]);
+    // Lo que ya está en la app manda: de la copia solo se suman las marcas y notas que falten
+    const now=shelf[id];if(now){now.marks=[...new Set([...now.marks,...nums(x.marks)])].sort((a,b)=>a-b);now.notes={...notes,...now.notes};if(AN)AN.rename(id,now.name);had++;continue}
     shelf[id]={name:cleanName(String(x.name||"documento.pdf")),size:+x.size||0,pages:+x.pages||0,page:+x.page||1,scale:+x.scale||0,marks:nums(x.marks),notes,fav:!!x.fav,made:!!x.made,read:!!x.read,lock:!!x.lock,fp:String(x.fp||""),t:+x.t||Date.now(),h:Array.isArray(x.h)&&x.h.length===2?x.h.map(Number):undefined};
-    if(typeof x.thumb==="string"&&/^data:image\/(jpeg|png);base64,/.test(x.thumb))setThumb(id,x.thumb);n++}
+    if(typeof x.thumb==="string"&&/^data:image\/(jpeg|png);base64,/.test(x.thumb))setThumb(id,x.thumb);if(AN)AN.rename(id,shelf[id].name);n++}
   const ok=(Array.isArray(d.signs)?d.signs:[]).filter(s=>s&&/^data:image\/png;base64,/.test(s.u)),have=store.get("signs",[]);store.set("signs",[...have,...ok.filter(s=>!have.some(x=>x.u===s.u)).map(s=>({u:s.u,w:+s.w,h:+s.h}))].slice(0,6));
-  shelfSave();drawHome();toast(n===1?"Se restauró 1 documento":`Se restauraron ${n} documentos`,4000);
+  shelfSave();drawHome();setTimeout(()=>toast((n===1?"Se restauró 1 documento":`Se restauraron ${n} documentos`)+(had?`. ${had===1?"1 ya estaba y conserva":had+" ya estaban y conservan"} tus notas actuales`:""),5000),60);
 };
 async function about(){
   const t=await fetch("licencias.txt").then(r=>r.text()).catch(()=>"");

@@ -3,7 +3,9 @@ package co.hernan.lectorpdf;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.AssetFileDescriptor;
 import android.net.Uri;
+import android.os.CancellationSignal;
 import android.os.ParcelFileDescriptor;
 
 import org.json.JSONObject;
@@ -20,6 +22,11 @@ import java.security.MessageDigest;
 /** Registro de documentos: cada id apunta a un archivo propio de la app o a uno elegido en el teléfono. */
 final class DocStore {
     static final class NotPdf extends IOException { }
+
+    private volatile CancellationSignal incoming;
+
+    /** Deja de recibir el archivo que está llegando de otra app o de la nube. */
+    void cancelIncoming() { CancellationSignal c = incoming; if (c != null) c.cancel(); }
 
     private final Context ctx;
     private final SharedPreferences prefs;
@@ -47,17 +54,23 @@ final class DocStore {
                 ctx.getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 String id = "u" + hex(MessageDigest.getInstance("SHA-1").digest(uri.toString().getBytes("UTF-8")));
                 put(id, name, uri.toString());
+                file(id).delete(); // si antes era una copia restaurada, ya no hace falta
                 return id;
             } catch (SecurityException ignored) { }
         }
         File tmp = File.createTempFile("in", ".tmp", dir);
         MessageDigest md = MessageDigest.getInstance("SHA-1");
-        try (InputStream in = ctx.getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(tmp)) {
+        CancellationSignal stop = new CancellationSignal();
+        incoming = stop;
+        try (AssetFileDescriptor fd = ctx.getContentResolver().openAssetFileDescriptor(uri, "r", stop);
+             InputStream in = fd == null ? null : fd.createInputStream(); OutputStream out = new FileOutputStream(tmp)) {
             if (in == null) throw new FileNotFoundException();
+            stop.setOnCancelListener(() -> { try { fd.close(); } catch (IOException ignored) { } });
             byte[] b = new byte[65536];
             int n;
             boolean first = true;
             while ((n = in.read(b)) > 0) {
+                stop.throwIfCanceled();
                 // Otras apps pueden mandar cualquier cosa: solo se guarda si de verdad es un PDF
                 if (first && !new String(b, 0, Math.min(n, 1024), "ISO-8859-1").contains("%PDF-")) throw new NotPdf();
                 first = false;
@@ -68,7 +81,8 @@ final class DocStore {
         } catch (Exception e) {
             tmp.delete();
             throw e;
-        }
+        } finally { incoming = null; }
+        stop.throwIfCanceled();
         return adopt(tmp, "c" + hex(md.digest()), name);
     }
 
@@ -137,7 +151,16 @@ final class DocStore {
         return new FileInputStream(file(id));
     }
 
-    boolean has(String id) { return get(id) != null; }
+    /** Hay ficha y el archivo de verdad se puede leer: un enlace a algo movido o borrado no cuenta. */
+    boolean readable(String id) {
+        try (InputStream in = open(id)) { return in.read() >= 0; } catch (Exception e) { return false; }
+    }
+
+    boolean known(String id) { return get(id) != null; }
+
+    boolean external(String id) { JSONObject o = get(id); return o != null && o.has("uri"); }
+
+    long free() { return dir.getUsableSpace(); }
 
     /** Quita copias y permisos que ya no están en el estante. Lo de las últimas 24 horas no se toca. */
     void prune(java.util.Set<String> keep) {
@@ -159,7 +182,8 @@ final class DocStore {
         if (o.has("uri")) {
             try { ctx.getContentResolver().releasePersistableUriPermission(Uri.parse(o.optString("uri")), Intent.FLAG_GRANT_READ_URI_PERMISSION); }
             catch (Exception ignored) { }
-        } else file(id).delete();
+        }
+        file(id).delete();
         prefs.edit().remove(id).apply();
     }
 }

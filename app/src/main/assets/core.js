@@ -35,7 +35,8 @@ const store={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.
 /* Aviso breve; con acción (por ejemplo «Deshacer») se puede tocar */
 const toast=(t,ms=2600,action)=>{const m=$("#msg");m.replaceChildren(t);
   if(action)m.append(h("button",{on:{click:()=>{m.classList.remove("show");action[1]()}}},action[0]));
-  m.classList.toggle("up",$("#veil").classList.contains("open")||$("#say").classList.contains("open"));m.classList.toggle("act",!!action);
+  // Nunca encima de lo que se está usando: con una ventana abierta va arriba; al editar o recortar, bajo la barra superior
+  const top=$("#veil").classList.contains("open");m.classList.toggle("up",top||$("#say").classList.contains("open"));m.classList.toggle("mid",!top&&(document.body.classList.contains("editing")||screen()==="crop"));m.classList.toggle("act",!!action);
   m.classList.add("show");clearTimeout(toast.t);toast.t=setTimeout(()=>m.classList.remove("show"),action?7000:ms)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 
@@ -43,7 +44,15 @@ const tick=()=>new Promise(r=>setTimeout(r,0));
    Mientras haya una en marcha, abrir otro PDF espera su turno */
 const jobs=[];let pending=null;
 const STOP=Object.assign(new Error("cancelado"),{nice:"Cancelado",stop:true});
-function drawBusy(){const j=jobs.at(-1);$("#busy").classList.toggle("open",!!j&&!j.hidden);if(j){$("#busyt").textContent=j.stop?"Cancelando…":j.text;$("#bcancel").style.display=j.can&&!j.stop?"":"none"}}
+function drawBusy(){
+  const j=jobs.at(-1),on=!!j&&!j.hidden,was=drawBusy.on;drawBusy.on=on;$("#busy").classList.toggle("open",on);if(j){$("#busyt").textContent=j.stop?"Cancelando…":j.text;$("#bcancel").style.display=j.can&&!j.stop?"":"none"}
+  if(on===!!was)return;
+  // Mientras se espera, el teclado y TalkBack tampoco llegan a lo de atrás
+  document.querySelectorAll(".screen").forEach(s=>s.inert=on||sheetOpen());
+  if(on){drawBusy.back=document.activeElement;(j.can?$("#bcancel"):$("#busy")).focus({preventScroll:true})}else if(!sheetOpen()&&drawBusy.back&&drawBusy.back.isConnected)drawBusy.back.focus({preventScroll:true});
+}
+/* Al empezar a guardar ya no se puede cancelar: así «Cancelado» nunca deja una copia hecha */
+function pastStop(){const j=jobs.at(-1);if(!j)return;if(j.stop)throw STOP;j.can=false;drawBusy()}
 function cancelJob(){const j=jobs.at(-1);if(!j||!j.can||j.stop)return;j.stop=true;drawBusy();j.abort.forEach(f=>f())}
 async function busy(text,fn,can){
   const j={text,can,abort:[]};jobs.push(j);drawBusy();await tick();
@@ -70,7 +79,7 @@ const sheetOpen=()=>$("#veil").classList.contains("open");
 const reduced=()=>matchMedia("(prefers-reduced-motion:reduce)").matches;
 function closeSheet(v){
   if(!sheetOpen())return;$("#veil").classList.remove("open");$("#sheet").replaceChildren();$("#sheet").className="";sheet.dirty=false;
-  document.querySelectorAll(".screen").forEach(s=>s.inert=false);if(window.event&&window.event.type==="click")shutAt=performance.now();
+  clearTimeout(dismiss.t);document.querySelectorAll(".screen").forEach(s=>s.inert=!!drawBusy.on);if(window.event&&window.event.type==="click")shutAt=performance.now();
   const d=sheetDone,b=sheet.back;sheetDone=null;sheet.back=null;if(b&&b.isConnected&&!sheet.swap)b.focus({preventScroll:true});d&&d(v);later();
 }
 function sheet(...kids){
@@ -91,6 +100,8 @@ function dismiss(){
 $("#veil").addEventListener("click",e=>{if(e.target===$("#veil"))dismiss()});
 $("#sheet").addEventListener("input",e=>{const t=e.target;if((t.tagName==="TEXTAREA"||t.type==="text")&&!("free"in t.dataset)){clearTimeout(dismiss.t);sheet.dirty=true}});
 addEventListener("keydown",e=>{if(e.key==="Escape"&&sheetOpen()){e.preventDefault();dismiss()}});
+// Con el teclado abierto queda poco alto: el campo donde se escribe siempre a la vista
+addEventListener("resize",()=>{const e=document.activeElement;if(sheetOpen()&&/INPUT|TEXTAREA/.test(e.tagName))setTimeout(()=>e.scrollIntoView({block:"nearest"}),60)});
 // Un doble toque sobre una opción no debe pulsar lo que queda detrás al cerrarse la hoja
 document.addEventListener("click",e=>{if(performance.now()-shutAt<260&&e.isTrusted&&!e.target.closest("#sheet,#msg")){e.stopPropagation();e.preventDefault()}},true);
 const act=(label,val,cls)=>h("button",{class:"b "+(cls||""),on:{click:()=>closeSheet(typeof val==="function"?val():val)}},label);
@@ -119,14 +130,15 @@ function b64(u8){let s="";for(let i=0;i<u8.length;i+=0x8000)s+=String.fromCharCo
 const cleanName=n=>{n=(n||"documento").replace(/[\\/:*?"<>|\u0000-\u001f]+/g," ").trim()||"documento";const x=(n.match(/\.(pdf|jpg)$/i)||[""])[0];return n.slice(0,n.length-x.length).slice(0,110).trim()+x};
 const baseName=n=>(n||"documento").replace(/\.pdf$/i,"");
 /* «Contrato (editado)» y, la siguiente vez, «Contrato (editado 2)» */
-function copyName(name,tag){const b=baseName(name),m=b.match(new RegExp("^(.*) \\("+tag+"(?: (\\d+))?\\)$"));return cleanName((m?m[1]:b.slice(0,95))+" ("+tag+(m?" "+((+m[2]||1)+1):"")+").pdf")}
+function copyName(name,tag){const b=baseName(name),m=b.match(new RegExp("^(.*) \\("+tag+"(?: (\\d+))?\\)$"));return cleanName((m?m[1]:b.slice(0,85))+" ("+tag+(m?" "+((+m[2]||1)+1):"")+").pdf")}
 
 /* Base de datos local para lo pesado: portadas y borradores */
 const idb={
   open(){return this.p||(this.p=new Promise((ok,no)=>{const r=indexedDB.open("lector",1);r.onupgradeneeded=()=>{r.result.createObjectStore("thumbs");r.result.createObjectStore("drafts")};r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}))},
   async run(s,m,f){try{const d=await this.open();return await new Promise((ok,no)=>{const t=d.transaction(s,m),q=f(t.objectStore(s));t.oncomplete=()=>ok(q&&q.result);t.onerror=t.onabort=()=>no(t.error)})}catch(e){console.warn("base local",e);return undefined}},
   get(s,k){return this.run(s,"readonly",o=>o.get(k))},set(s,k,v){return this.run(s,"readwrite",o=>o.put(v,k))},del(s,k){return this.run(s,"readwrite",o=>o.delete(k))},
-  async all(s){const k=await this.run(s,"readonly",o=>o.getAllKeys()),v=await this.run(s,"readonly",o=>o.getAll());return k&&v?k.map((x,i)=>[x,v[i]]):[]}
+  async all(s){let k;const v=await this.run(s,"readonly",o=>{k=o.getAllKeys();return o.getAll()});return v?k.result.map((x,i)=>[x,v[i]]):[]},
+  keys(s){return this.run(s,"readonly",o=>o.getAllKeys())}
 };
 const host={
   async save(name,u8){
@@ -190,10 +202,11 @@ async function authorRules(pdf){
   return{printing:has(F.PRINT_HIGH_QUALITY)?"highResolution":has(F.PRINT)?"lowResolution":false,modifying:has(F.MODIFY_CONTENTS),copying:has(F.COPY),annotating:has(F.MODIFY_ANNOTATIONS),fillingForms:has(F.FILL_INTERACTIVE_FORMS),contentAccessibility:has(F.COPY_FOR_ACCESSIBILITY),documentAssembly:has(F.ASSEMBLE)};
 }
 /* Vuelve a cifrar la copia como estaba el original */
-async function relock(L,doc,pdf){if(pdf._pw)lockDoc(L,doc,pdf._pw);else{const r=await authorRules(pdf);if(r)lockDoc(L,doc,"",r)}}
+async function relock(L,doc,pdf){if(pdf._pw)await lockDoc(L,doc,pdf._pw);else{const r=await authorRules(pdf);if(r)await lockDoc(L,doc,"",r)}}
 async function loadForEdit(bytes,pdf,opt){
   const L=await pdfLib(),pw=pdf&&pdf._pw||"";
-  try{const d=await L.PDFDocument.load(bytes,{password:pw,updateMetadata:false,...opt});
+  try{const d=await L.PDFDocument.load(bytes,{password:pw,updateMetadata:false,...opt});pdfTools(L).unshare(d);
+    if(pdf&&d.getPageCount()<pdf.numPages)throw new Error("no se leen todas las páginas");
     // Al abrir un PDF cifrado la biblioteca puede perder el título y el autor
     if(pdf&&await pdf.getPermissions()){const i=(await pdf.getMetadata().catch(()=>({}))).info||{};if(i.Title)d.setTitle(i.Title);if(i.Author)d.setAuthor(i.Author)}
     return d}
@@ -211,7 +224,7 @@ const blobBytes=async b=>new Uint8Array(await b.arrayBuffer());
 
 /* Guarda un PDF nuevo, lo pone en el estante y ofrece qué hacer con él */
 async function deliver(bytes,name,note,secret){
-  const size=bytes.length;name=cleanName(name);const id=await host.save(name,bytes);
+  pastStop();  const size=bytes.length;name=cleanName(name);const id=await host.save(name,bytes);
   let thumb="",pages=0;
   // Un PDF con contraseña no deja su portada a la vista. Ya guardado, PDF.js puede quedarse con los bytes
   if(!secret){const t=lib.getDocument({data:bytes,isEvalSupported:false});try{const d=await t.promise;pages=d.numPages;thumb=(await drawPage(d,1,480)).toDataURL("image/jpeg",.7)}catch(e){}t.destroy()}

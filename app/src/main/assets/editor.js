@@ -11,11 +11,14 @@ const swatch=(c,on,fn)=>h("button",{class:"sw"+(on?" on":""),style:"background:"
 let uid=1;
 
 async function startEdit(tool="move",items){
-  try{await mayEdit(R.pdf)}catch(e){toast(e.nice||"No se puede editar",4000);return}
-  if(!R||E)return;sayStop();$("#find").classList.remove("open");getSelection().removeAllRanges();
+  const r=R;  try{await mayEdit(R.pdf)}catch(e){toast(e.nice||"No se puede editar",4000);return}
+  if(!R||R!==r||E)return;
+  if(!items){const d=await idb.get("drafts","edit:"+r.id);if(R!==r||E)return;
+    if(d&&d.items&&d.items.length){const v=await askDraft("cambios sin guardar en este PDF");if(!v||R!==r||E)return;if(v==="yes")items=d.items;else idb.del("drafts","edit:"+r.id)}}
+  sayStop();$("#find").classList.remove("open");getSelection().removeAllRanges();
   E={items:items||[],hist:[],fut:[],sel:null,dirty:!!items,tool,pen:PENC[0],penw:2,hl:HLC[0],hlw:16,tc:"#111111",ts:14,page:0};
   if(items)uid=Math.max(uid,...items.map(x=>x.id+1));
-  document.body.classList.remove("calm");document.body.classList.add("editing");
+  calm(false);document.body.classList.add("editing");
   for(let i=1;i<P.length;i++)if(P[i].cv)overlay(P[i]);
   setTool(tool);
 }
@@ -166,8 +169,8 @@ async function addImage(){
   const [f]=await pickFiles("image/*",{multiple:false});if(!f||!E)return;
   await guard("Cargando imagen…",async()=>{const c=await fileCanvas(f,1800);const png=/png|webp|gif/.test(f.type);place(c.toDataURL(png?"image/png":"image/jpeg",.88),c.width,c.height,.5)},"No se pudo leer esa imagen");
 }
-function signSheet(){
-  const saved=store.get("signs",[]),pad=h("canvas",{id:"pad",role:"img","aria-label":"Recuadro para firmar con el dedo"}),inks=[["#0b2c8a","azul"],["#111111","negra"]];let ink=0,lines=[],on=null;
+function signSheet(old){
+  const saved=store.get("signs",[]),pad=h("canvas",{id:"pad",role:"img","aria-label":"Recuadro para firmar con el dedo"}),inks=[["#0b2c8a","azul"],["#111111","negra"]];let ink=old?old.ink:0,lines=old?old.lines:[],on=null;
   const ctx=pad.getContext("2d");
   const line=(l,g=ctx)=>{g.strokeStyle=inks[ink][0];g.lineWidth=2.6;g.lineCap=g.lineJoin="round";g.beginPath();l.forEach((q,i)=>{if(!i)g.moveTo(...q);else{const o=l[i-1];g.quadraticCurveTo(o[0],o[1],(o[0]+q[0])/2,(o[1]+q[1])/2)}});g.lineTo(l[l.length-1][0]+.1,l[l.length-1][1]);g.stroke()};
   const all=()=>{ctx.clearRect(0,0,4000,4000);lines.forEach(l=>line(l))};
@@ -183,11 +186,11 @@ function signSheet(){
   };
   const keep=h("input",{type:"checkbox",checked:true});
   const list=h("div",{class:"sigs"});list.replaceChildren(...saved.map((s,i)=>h("div",{style:"flex:none;text-align:center"},h("button",{"aria-label":"Usar firma guardada "+(i+1),on:{click:()=>{closeSheet();place(s.u,s.w,s.h,.32)}}},h("img",{src:s.u,alt:""})),
-    h("button",{class:"del","aria-label":"Borrar firma guardada "+(i+1),on:{click:async()=>{if(await ask("¿Borrar esta firma?","Se quita de las firmas guardadas. Los PDF ya firmados no cambian.","Borrar","bad"))store.set("signs",saved.filter(x=>x!==s));if(E)signSheet()}}},"Borrar"))));
-  const tint=h("button",{class:"b",on:{click:()=>{ink=1-ink;tint.textContent="Tinta "+inks[ink][1];all()}}},"Tinta azul");
+    h("button",{class:"del","aria-label":"Borrar firma guardada "+(i+1),on:{click:async()=>{if(await ask("¿Borrar esta firma?","Se quita de las firmas guardadas. Los PDF ya firmados no cambian.","Borrar","bad"))store.set("signs",saved.filter(x=>x!==s));if(E)signSheet({ink,lines})}}},"Borrar"))));
+  const tint=h("button",{class:"b",on:{click:()=>{ink=1-ink;tint.textContent="Tinta "+inks[ink][1];all()}}},"Tinta "+inks[ink][1]);
   sheet(h("h3",null,"Firmar"),saved.length>0&&h("p",null,"Toca una firma guardada o dibuja otra."),list,pad,h("label",{class:"chk"},keep,"Guardar esta firma en el teléfono"),
     h("div",{class:"row"},tint,h("button",{class:"b",on:{click:()=>{lines=[];sheet.dirty=false;all()}}},"Limpiar"),h("button",{class:"b pri",on:{click:use}},"Usar firma")));
-  $("#sheet").className="nz";fit();new ResizeObserver(fit).observe(pad);
+  $("#sheet").className="nz";sheet.dirty=lines.length>0;fit();new ResizeObserver(fit).observe(pad);
 }
 
 /* Escribe los elementos en el PDF. views[i]={t: transformación de PDF.js a escala 1} */
@@ -258,6 +261,6 @@ async function saveEdit(){
   if(!E||!E.items.length)return;const items=E.items,covers=[...new Set(items.filter(x=>x.type==="rect").map(x=>x.p))].sort((a,b)=>a-b);let hard=false;select(null);
   if(covers.length){hard=await sheet(h("h3",null,"¿Qué hacer con lo tapado?"),h("p",null,"«Solo tapar» deja el contenido debajo: otra persona podría recuperarlo. «Eliminar de verdad» convierte en imagen "+(covers.length===1?"la página "+covers[0]:"las páginas "+covers.join(", "))+", y ahí ya no se podrá buscar ni copiar texto."),
       h("div",{class:"row"},act("Solo tapar","no"),act("Eliminar de verdad","yes","pri")));if(!hard)return;hard=hard==="yes"}
-  const res=await remake("editado",async(doc,pdf,say)=>{await bake(doc,items,await views(pdf,items.map(x=>x.p)));if(hard)await flatten(doc,covers,say)},{note:hard?"Lo tapado ya no está en esta copia.":"Tu original quedó igual.",wipes:hard});
+  const res=await remake("editado",async(doc,pdf,say)=>{await bake(doc,items,await views(pdf,items.map(x=>x.p)));if(hard)await flatten(doc,covers,say)},{note:(hard?"Lo tapado ya no está en esta copia.":"Tu original quedó igual.")+(items.some(x=>x.type==="text"&&!latin(x.text))?" Los textos con emojis u otros alfabetos quedaron como imagen: se ven igual, pero no se pueden buscar.":""),wipes:hard});
   if(res){if(E)endEdit();delivered(res)}
 }

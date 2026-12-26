@@ -65,7 +65,7 @@ with sync_playwright() as p:
         if fill:g.fill('#sheet input',fill);sheetbtn('Aplicar')
         else:sheetbtn('Numerar')
         g.wait_for_selector('#sheet >> text="Abrir"',timeout=30000);print(dump(out));g.evaluate('closeSheet()')
-    g.click('#rmore');w(200);sh('11');sheetbtn('Proteger con contraseña');g.fill('#sheet input >> nth=0','clave');g.fill('#sheet input >> nth=1','otra');sheetbtn('Proteger');ok('avisa si no coinciden','no coinciden' in g.inner_text('#sheet'));g.fill('#sheet input >> nth=1','clave');sheetbtn('Proteger');g.wait_for_selector('#sheet >> text="Abrir"',timeout=30000);print(dump('o_pw'));g.evaluate('closeSheet()')
+    g.click('#rmore');w(200);sh('11');sheetbtn('Proteger con contraseña');g.fill('#sheet input >> nth=0','clave larga ñ');g.fill('#sheet input >> nth=1','otra');sheetbtn('Proteger');ok('avisa si no coinciden','no coinciden' in g.inner_text('#sheet'));g.fill('#sheet input >> nth=1','clave larga ñ');sheetbtn('Proteger');g.wait_for_selector('#sheet >> text="Abrir"',timeout=30000);print(dump('o_pw'));g.evaluate('closeSheet()')
     g.click('#rmore');sheetbtn('Página como imagen');g.wait_for_selector('#sheet >> text="Compartir"',timeout=40000);ok('imagen de página',True);g.evaluate('closeSheet()')
     # organizar
     g.click('#rmore');g.click('#sheet >> text="Organizar páginas"');w(1200)
