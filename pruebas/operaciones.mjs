@@ -2,7 +2,7 @@
 import fs from "node:fs";import vm from "node:vm";import path from "node:path";import {execFileSync} from "node:child_process";
 const dir=process.argv[2],A=path.join(import.meta.dirname,"../app/src/main/assets/");
 const g=globalThis;g.self=g;vm.runInThisContext(fs.readFileSync(A+"pdf-lib.min.js","utf8"));
-const L=g.PDFLib;process.on("uncaughtException",e=>{console.log("MAL",String(e.message).slice(0,200),String(e.stack).split("\n").filter(x=>/^\s+at/.test(x)).slice(0,8).join("\n"));process.exit(1)});const ops=vm.runInThisContext(fs.readFileSync(A+"pdfops.js","utf8")+";({pdfTools,lockDoc,saveDoc,isSigned})");
+const L=g.PDFLib;process.on("uncaughtException",e=>{console.log("MAL",String(e.message).slice(0,200),String(e.stack).split("\n").filter(x=>/^\s+at/.test(x)).slice(0,8).join("\n"));process.exit(1)});const ops=vm.runInThisContext(fs.readFileSync(A+"pdfops.js","utf8")+";({pdfTools,lockDoc,saveDoc,savePieces,isSigned})");
 const T=ops.pdfTools(L);let bad=0;
 const ok=(n,c,x="")=>{console.log((c?"OK  ":"MAL ")+n,c?"":x);if(!c)bad++};
 const load=(f,pw)=>L.PDFDocument.load(fs.readFileSync(path.join(dir,f)),{password:pw||"",updateMetadata:false});
@@ -66,5 +66,9 @@ for(const pw of["contraseña","canción €5","clave-larga-123","пароль �
   ok("  y en qpdf, con la revisión 6",!check(o,"--password="+pw)&&/R = 6/.test(run("qpdf","--password="+pw,"--show-encryption",o)),check(o,"--password="+pw));let q=null;try{q=await load("y11.pdf",pw)}catch(e){}ok("  y la app la vuelve a abrir",q&&q.getPageCount()===6);
   let no=false;try{await load("y11.pdf",pw+"x")}catch(e){no=true}ok("  y rechaza otra",no);
 }
+for(const f of["completo.pdf","capas.pdf","ramas.pdf"])for(const pw of["","clave larga"]){ // escribir por partes da el mismo PDF
+  const d=await load(f);if(pw)await ops.lockDoc(L,d,pw);const o=await ops.savePieces(L,d),l=[];for await(const b of o.parts())l.push(b);const n=path.join(dir,"y13.pdf");fs.writeFileSync(n,Buffer.concat(l));
+  ok(f+": guardado por partes"+(pw?" y con clave":""),fs.statSync(n).size===o.length&&!check(n,"--password="+pw)&&new RegExp("Pages:\\s+"+o.pages).test(run("pdfinfo","-upw",pw,n)),check(n,"--password="+pw));
+  if(!pw)ok("  se ve igual",["1","2","3"].every(i=>img(path.join(dir,f),i)===img(n,i)))}
 {const d=await load("completo.pdf");await ops.lockDoc(L,d,"clave-123",{copying:false,modifying:true});const e=run("qpdf","--password=clave-123","--show-encryption",await put("y12.pdf",d));ok("proteger conserva los límites del autor",/extract for any purpose: not allowed/.test(e)&&/Supplied password is user password/.test(e),e)}
 process.exit(bad?1:0);

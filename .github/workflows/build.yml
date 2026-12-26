@@ -83,4 +83,4 @@ jobs:
       - name: Publicar en Releases
         run: |
           gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n LectorPDF
-          gh release create "v2.2-build$GITHUB_RUN_NUMBER" LectorPDF.apk -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Lector PDF 2.2 (build $GITHUB_RUN_NUMBER)" --notes "Descarga LectorPDF.apk e instálala encima de la anterior."
+          gh release create "v2.3-build$GITHUB_RUN_NUMBER" LectorPDF.apk -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Lector PDF 2.3 (build $GITHUB_RUN_NUMBER)" --notes "Descarga LectorPDF.apk e instálala encima de la anterior."

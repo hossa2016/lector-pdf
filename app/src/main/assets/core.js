@@ -141,12 +141,14 @@ const idb={
   keys(s){return this.run(s,"readonly",o=>o.getAllKeys())}
 };
 const host={
+  /* u8: los bytes, o un archivo pesado que se entrega por partes */
   async save(name,u8){
+    const parts=u8.parts?u8.parts():[u8];
     name=cleanName(name);
-    if(!AN){const id="m"+Date.now()+Math.random().toString(36).slice(2,6);mem.set(id,new File([u8],name));return id}
+    if(!AN){const id="m"+Date.now()+Math.random().toString(36).slice(2,6);const l=[];for await(const p of parts)l.push(p);mem.set(id,new File(l,name));return id}
     const t=AN.saveBegin(name);if(!t)throw nice("No hay espacio para guardar el archivo");
     const step=3*262144;
-    for(let i=0;i<u8.length;i+=step){if(!AN.saveChunk(t,b64(u8.subarray(i,i+step))))throw nice("No hay espacio para guardar el archivo");if(i%(step*4)===0)await tick()}
+    for await(const p of parts)for(let i=0;i<p.length;i+=step){if(!AN.saveChunk(t,b64(p.subarray(i,i+step))))throw nice("No hay espacio para guardar el archivo");if(i%(step*4)===0)await tick()}
     const id=AN.saveEnd(t);if(!id)throw nice("No se pudo guardar el archivo");return id;
   },
   async bytes(id,say){
@@ -225,9 +227,10 @@ const blobBytes=async b=>new Uint8Array(await b.arrayBuffer());
 /* Guarda un PDF nuevo, lo pone en el estante y ofrece qué hacer con él */
 async function deliver(bytes,name,note,secret){
   pastStop();  const size=bytes.length;name=cleanName(name);const id=await host.save(name,bytes);
-  let thumb="",pages=0;
+  let thumb="",pages=bytes.pages||0;
   // Un PDF con contraseña no deja su portada a la vista. Ya guardado, PDF.js puede quedarse con los bytes
-  if(!secret){const t=lib.getDocument({data:bytes,isEvalSupported:false});try{const d=await t.promise;pages=d.numPages;thumb=(await drawPage(d,1,480)).toDataURL("image/jpeg",.7)}catch(e){}t.destroy()}
+  // La portada de un archivo pesado se dibuja al abrirlo, para no cargarlo otra vez ahora
+  if(!secret&&!bytes.parts){const t=lib.getDocument({data:bytes,isEvalSupported:false});try{const d=await t.promise;pages=d.numPages;thumb=(await drawPage(d,1,480)).toDataURL("image/jpeg",.7)}catch(e){}t.destroy()}
   shelfPut(id,{name,size,pages,thumb,big:1,made:true,lock:!!secret});
   return {id,name,size,note};
 }

@@ -244,7 +244,7 @@ async function remake(tag,fn,{note="",wipes=false,sealed=true}={}){
     const doc=await loadForEdit(bytes,r.pdf,add?{forIncrementalUpdate:true}:{});
     await fn(doc,r.pdf,say);await say("Guardando…");let out;
     if(add){out=await doc.commit({useObjectStreams:false});note+=(note?" ":"")+"La firma digital original se conserva; quien la revise verá que hubo cambios después."}
-    else{if(sealed)await relock(L,doc,r.pdf);out=await saveDoc(doc)}
+    else{if(sealed)await relock(L,doc,r.pdf);out=await(bytes.length>HEAVY?savePieces(L,doc):saveDoc(doc))}
     return deliver(out,copyName(r.name,tag),note,sealed&&!!r.pdf._pw||doc._secret);
   },"No se pudo guardar el PDF. Tu original no cambió.",true);
 }

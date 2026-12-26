@@ -58,8 +58,8 @@ sortable($("#ogrid"),$("#oscroll"),()=>{O.list=[...$("#ogrid").children].filter(
 async function assemble(list,name,extract){
   return guard("Armando el PDF…",async say=>{
     const L=await pdfLib(),T=pdfTools(L),src=O.src.filter(s=>list.some(x=>x.s===s)),notes=[];let out;
-    const docs=new Map();
-    for(const s of src){const b=await s.read();say.check();if(isSigned(b)&&!notes.sign){if(!(await unbusy(()=>ask("Hay una firma digital","La copia perderá la validez de esa firma. El original no cambia.","Seguir"))))throw STOP;notes.sign=true}
+    const docs=new Map();let total=0;
+    for(const s of src){const b=await s.read();total+=b.length;say.check();if(isSigned(b)&&!notes.sign){if(!(await unbusy(()=>ask("Hay una firma digital","La copia perderá la validez de esa firma. El original no cambia.","Seguir"))))throw STOP;notes.sign=true}
       const d=await loadForEdit(b,s.pdf);docs.set(s,d);
       for(const x of list)if(x.s===s&&x.rot){const p=d.getPage(x.n-1);p.setRotation(L.degrees((p.getRotation().angle+x.rot)%360))}}
     // Una página en blanco toma el tamaño de la anterior tal como se ve
@@ -80,7 +80,7 @@ async function assemble(list,name,extract){
     // Si varios autores pusieron límites, valen los más estrictos
     let rules=null;for(const s of src){const r=!s.pdf._pw&&await authorRules(s.pdf);if(!r)continue;if(!rules){rules=r;continue}for(const k in r)rules[k]=k==="printing"?(!r[k]||!rules[k]?false:r[k]==="lowResolution"?r[k]:rules[k]):rules[k]&&r[k]}
     if(lock){await lockDoc(L,out,lock.pdf._pw,rules||undefined);notes.push("Quedó protegido con la contraseña de «"+title(lock.name)+"».")}else if(rules)await lockDoc(L,out,"",rules);
-    await say("Guardando…");return deliver(await saveDoc(out),name,notes.join(" "),!!lock);
+    await say("Guardando…");return deliver(await(total>HEAVY?savePieces(L,out):saveDoc(out)),name,notes.join(" "),!!lock);
   },"No se pudo armar el PDF. Tus archivos originales no cambiaron.",true);
 }
 async function extract(){delivered(await assemble(O.list.filter(x=>O.sel.has(x)),copyName(O.name,"extracto"),true))}

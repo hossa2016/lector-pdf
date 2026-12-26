@@ -26,6 +26,21 @@ async function lockDoc(L,doc,pw,permissions=ALLOW){
 }
 const saveDoc=doc=>doc.save({useObjectStreams:true,updateFieldAppearances:false});
 
+/* Archivos muy pesados: se escriben por partes, sin armar antes la copia entera en memoria */
+const HEAVY=40e6;
+async function savePieces(L,doc){
+  await doc.prepareForSave({addDefaultPage:true,updateFieldAppearances:false});
+  const pages=doc.getPageCount(),w=L.PDFStreamWriter.forContext(doc.context,50),{size,header,indirectObjects:list,trailer}=await w.computeBufferSize(false),text=t=>Uint8Array.from(t,c=>c.charCodeAt(0));
+  async function*parts(){
+    const head=new Uint8Array(header.sizeInBytes()+2);header.copyBytesInto(head,0);head.fill(10,-2);yield head;
+    for(let i=0;i<list.length;){let j=i,n=0;while(j<list.length&&(j===i||n<1<<20))n+=w.computeIndirectObjectSize(list[j++]);
+      const b=new Uint8Array(n);let k=0;for(;i<j;i++){const[r,o]=list[i],a=text(r.objectNumber+" "+r.generationNumber+" obj\n"),z=text("\nendobj\n\n");b.set(a,k);k+=a.length;k+=o.copyBytesInto(b,k);b.set(z,k);k+=z.length;list[i]=null}
+      if(k!==n)throw new Error("tamaño inesperado");yield b}
+    const end=new Uint8Array(trailer.sizeInBytes());trailer.copyBytesInto(end,0);yield end;
+  }
+  return{length:size,pages,parts};
+}
+
 /* ¿Trae firma digital? El diccionario de firma siempre va sin comprimir y contiene /ByteRange */
 function isSigned(u){
   const k=[47,66,121,116,101,82,97,110,103,101];let i=-1;
