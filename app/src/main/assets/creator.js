@@ -7,10 +7,11 @@ const shotKey=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 let shotQ=Promise.resolve();
 function draftShots(){clearTimeout(draftShots.t);draftShots.t=setTimeout(()=>{shotQ=shotQ.then(saveShots).catch(e=>console.warn(e))},300)}
 async function saveShots(){
-  const c=C;if(!c||c.loading)return;if(!c.list.length){if(c.saved)await clearShots();if(c.saved)c.saved.clear();return}
-  c.saved=c.saved||new Set();for(const it of c.list){if(c.saved.has(it.k))continue;await idb.set("drafts","shot:"+it.k,it.file);if(C!==c)return clearShots();c.saved.add(it.k)}
-  await idb.set("drafts","creator",{t:Date.now(),scan:c.scan,name:c.name,size:c.size,margin:c.margin,list:c.list.map(({k,quad,rot,look})=>({k,quad,rot,look}))});if(C!==c)return C?undefined:clearShots();
+  const c=C;if(!c||c.loading)return true;if(!c.list.length){if(c.saved)await clearShots();if(c.saved)c.saved.clear();return true}
+  c.saved=c.saved||new Set();for(const it of c.list){if(c.saved.has(it.k))continue;if(await idb.set("drafts","shot:"+it.k,it.file)===undefined)return noRoom();if(C!==c)return clearShots();c.saved.add(it.k)}
+  if(!(await putDraft("creator",{later:c.later,scan:c.scan,name:c.name,size:c.size,margin:c.margin,list:c.list.map(({k,quad,rot,look})=>({k,quad,rot,look}))})))return false;if(C!==c)return C?undefined:clearShots();
   for(const k of[...c.saved])if(!c.list.some(x=>x.k===k)){c.saved.delete(k);await idb.del("drafts","shot:"+k)}
+  return true;
 }
 async function clearShots(){for(const k of await idb.keys("drafts")||[])if(k==="creator"||k.startsWith("shot:"))await idb.del("drafts",k)}
 function dropShotsDraft(){clearTimeout(draftShots.t);shotQ=shotQ.then(clearShots).catch(()=>{});return shotQ}
@@ -84,13 +85,20 @@ async function process(it,max){
 async function startCreator(scan){
   await shotQ;const d=await idb.get("drafts","creator");if(C||E||O||R||jobs.length||sheetOpen())return;
   if(d&&d.list&&d.list.length){const v=await askDraft(d.list.length===1?"1 foto sin convertir en PDF":d.list.length+" fotos sin convertir en PDF");if(!v||C)return;if(v==="yes"){resumeCreator(d);return}dropShotsDraft()}
-  C={list:[],scan,name:"",size:"letter",margin:0};show("creator");bars();drawCreator();await addImages(scan);
+  newCreator(scan);await addImages(scan);
 }
+function newCreator(scan){C={list:[],scan,name:"",size:"letter",margin:0};show("creator");bars();drawCreator()}
 async function resumeCreator(d){
   C={list:[],scan:d.scan,name:d.name,size:d.size,margin:d.margin,loading:true,saved:new Set()};const c=C;let bad=0;show("creator");bars();drawCreator();
-  await guard("Recuperando las fotos…",async say=>{let n=0;for(const x of d.list){await say(`Recuperando foto ${++n} de ${d.list.length}…`);try{const it={...x};if(!it.file)it.file=await idb.get("drafts","shot:"+it.k);if(it.k)c.saved.add(it.k);else it.k=shotKey();it.pv=await process(it,420);if(C!==c)return;C.list.push(it)}catch(e){console.error(e);bad++}}});
-  if(C!==c)return;C.loading=false;if(bad)toast(bad===1?"Una foto no se pudo recuperar":bad+" fotos no se pudieron recuperar",4000);
+  await guard("Recuperando las fotos…",async say=>{let n=0;for(const x of d.list){await say(`Recuperando foto ${++n} de ${d.list.length}…`);try{const it={...x};if(!it.file)it.file=await idb.get("drafts","shot:"+it.k);if(it.k)c.saved.add(it.k);else it.k=shotKey();it.pv=await process(it,420);if(C!==c)return;C.list.push(it)}catch(e){console.error(e);bad++;if(x.k&&C===c){c.saved.add(x.k);C.list.push({...x,broken:true,pv:brokenFace()})}}}});
+  if(C!==c)return;C.loading=false;if(bad)toast((bad===1?"Una foto no se pudo leer":bad+" fotos no se pudieron leer")+". Sigue guardada: tócala para reintentar o quitarla.",6000);
   drawCreator();
+}
+/* Una foto que no se pudo leer conserva su sitio: quizá fue un fallo pasajero */
+function brokenFace(){const c=h("canvas",{width:200,height:280}),g=c.getContext("2d");g.fillStyle="#e9e4da";g.fillRect(0,0,200,280);g.fillStyle="#5c4a1e";g.font="bold 90px sans-serif";g.textAlign="center";g.fillText("!",100,170);return c}
+async function fixBroken(it){
+  const v=await sheet(h("h3",null,"Esta foto no se pudo leer"),h("p",null,"Puede ser un fallo pasajero del teléfono."),h("div",{class:"row"},act("Quitarla","drop","bad"),act("Reintentar","again","pri")));if(!C||!v)return;if(v==="drop"){dropImage(it);return}
+  const ok=await guard("Leyendo la foto…",async()=>{const f=it.file||await idb.get("drafts","shot:"+it.k);if(!f)throw nice("La foto ya no está guardada. Quítala y tómala de nuevo.");it.file=f;it.pv=await process(it,420);delete it.broken;return 1},"Sigue sin poderse leer");if(ok&&C)drawCreator();
 }
 async function addImages(cam){
   const files=await pickFiles("image/*",{camera:cam,multiple:!cam});if(C&&files.length)await takeImages(files,cam);
@@ -103,12 +111,15 @@ async function takeImages(files,cam){
       try{if(cam)it.quad=findSheet(await fileCanvas(file,700));it.pv=await process(it,420);C.list.push(it);last=it}catch(e){console.error(e);bad++}}
     if(bad)toast(bad===1?"Una imagen no se pudo leer":bad+" imágenes no se pudieron leer",4000)},"",true);
   drawCreator();
-  if(cam&&last)toast(last.quad?"Hoja detectada y recortada. Tócala para ajustarla.":"No se detectó el borde de la hoja. Toca la foto para recortarla.",4000);
+  // Escaneo seguido: otra hoja, ajustar esta o terminar
+  if(cam&&last&&C){const n=C.list.length,v=await sheet(h("h3",null,n===1?"Hoja 1 lista":"Hoja "+n+" lista"),h("div",{class:"shotpv"},copyOf(last.pv)),h("p",null,last.quad?"Se detectó y recortó la hoja.":"No se detectó el borde de la hoja: puedes ajustarlo."),h("div",{class:"row"},act("Ajustar","fix"),act("Terminar","end"),act("Otra hoja","more","pri")));
+    if(!C)return;if(v==="more")await addImages(true);else if(v==="fix")openCrop(last);else if(v==="end")makeSheet()}
 }
+const copyOf=c=>{const o=h("canvas",{width:c.width,height:c.height});o.getContext("2d").drawImage(c,0,0);return o};
 function dropImage(it){const c=C,old=C.list;C.list=old.filter(x=>x!==it);drawCreator();toast("Imagen quitada",7000,["Deshacer",()=>{if(C!==c)return;if(K){K=null;show("creator")}C.list=putBack(C.list,old);drawCreator()}])}
 function drawCreator(){
-  $("#cmake").disabled=!C.list.length;
-  $("#cgrid").replaceChildren(...C.list.map((it,i)=>{const c=h("div",{class:"cell"},h("button",{class:"face","aria-label":"Ajustar imagen "+(i+1),on:{click:()=>openCrop(it)}},it.pv),h("div",{class:"cap"},h("span",{class:"n"},i+1),h("span",{class:"grip","aria-label":"Arrastrar para ordenar"},icon("grip"))));c._it=it;return c}));
+  $("#cmake").disabled=!C.list.length;$("#ctitle").textContent=C.scan?"Escanear":"PDF con imágenes";
+  $("#cgrid").replaceChildren(...C.list.map((it,i)=>{const c=h("div",{class:"cell"},h("button",{class:"face","aria-label":(it.broken?"No se pudo leer la imagen ":"Ajustar imagen ")+(i+1),on:{click:()=>it.broken?fixBroken(it):openCrop(it)}},it.pv),h("div",{class:"cap"},h("span",{class:"n"},i+1),h("span",{class:"grip","aria-label":"Arrastrar para ordenar"},icon("grip"))));c._it=it;return c}));
   $("#ctip").textContent=C.list.length?"Toca una imagen para recortarla, girarla, mejorarla o cambiarla de lugar. También puedes ordenar arrastrando los puntos.":"Añade fotos de tu galería o toma una con la cámara. Cada imagen será una página.";
   $("#cacts").replaceChildren(ibtn("images","Galería",()=>addImages(false)),ibtn("cam","Cámara",()=>addImages(true)));draftShots();
 }
@@ -154,17 +165,20 @@ async function applyCrop(){
   await guard("Aplicando…",async()=>{Object.assign(k.it,{quad:full?null:k.q,look:k.look,rot:k.rot});k.it.pv=await process(k.it,420)});K=null;show("creator");drawCreator();
 }
 async function makeSheet(){
+  if(C.list.some(x=>x.broken)){toast("Hay una foto que no se pudo leer. Tócala para reintentar o quitarla.",4500);return}let ocr=!!AN&&store.get("scanocr",1)&&C.scan;
   const n=h("input",{type:"text",value:C.name||(C.scan?"Escaneo ":"Imágenes ")+new Date().toLocaleDateString("es-CO").replace(/\//g,"-"),"aria-label":"Nombre"});
-  const ok=await sheet(h("h3",null,"Crear PDF"),h("label",null,"Nombre"),n,h("label",null,"Tamaño de página"),chips([["letter","Carta"],["a4","A4"],["img","Como la imagen"]],C.size,v=>C.size=v),h("label",null,"Margen"),chips([[0,"Sin margen"],[20,"Pequeño"],[42,"Amplio"]],C.margin,v=>C.margin=v),h("div",{class:"row"},act("Cancelar",null),act("Crear PDF",()=>n.value||"Imágenes","pri")));
+  const ok=await sheet(h("h3",null,"Crear PDF"),h("label",null,"Nombre"),n,h("label",null,"Tamaño de página"),chips([["letter","Carta"],["a4","A4"],["img","Como la imagen"]],C.size,v=>C.size=v),h("label",null,"Margen"),chips([[0,"Sin margen"],[20,"Pequeño"],[42,"Amplio"]],C.margin,v=>C.margin=v),AN&&check("Reconocer el texto, para buscarlo y copiarlo",ocr,v=>{ocr=v;if(C.scan)store.set("scanocr",v?1:0)}),h("div",{class:"row"},act("Cancelar",null),act("Crear PDF",()=>n.value||"Imágenes","pri")));
   if(ok==null)return;C.name=ok;
   const r=await guard("Creando PDF…",async say=>{
-    const {PDFDocument}=await pdfLib(),doc=await PDFDocument.create();doc.setProducer("Lector PDF");doc.setCreator("Lector PDF");let i=0;
+    const {PDFDocument}=await pdfLib(),doc=await PDFDocument.create(),items=[],v={};doc.setProducer("Lector PDF");doc.setCreator("Lector PDF");let i=0,miss=0;
     for(const it of C.list){await say(`Página ${++i} de ${C.list.length}…`);
-      const c=await process(it,2200),im=await doc.embedJpg(await blobBytes(await toBlob(c,"image/jpeg",.85)));c.width=0;
+      const c=await process(it,2200),im=await doc.embedJpg(await blobBytes(await toBlob(c,"image/jpeg",.85)));
       let W,H,m=C.margin;if(C.size==="img"){const k=842/Math.max(im.width,im.height);W=im.width*k+2*m;H=im.height*k+2*m}else{[W,H]=C.size==="a4"?[595.28,841.89]:[612,792];if(im.width>im.height)[W,H]=[H,W]}
-      const k=Math.min((W-2*m)/im.width,(H-2*m)/im.height),w=im.width*k,hh=im.height*k;doc.addPage([W,H]).drawImage(im,{x:(W-w)/2,y:(H-hh)/2,width:w,height:hh})}
-    return deliver(await doc.save(),ok.replace(/\.pdf$/i,"")+".pdf");
+      const k=Math.min((W-2*m)/im.width,(H-2*m)/im.height),w=im.width*k,hh=im.height*k;doc.addPage([W,H]).drawImage(im,{x:(W-w)/2,y:(H-hh)/2,width:w,height:hh});
+      if(ocr){await say(`Reconociendo el texto, página ${i} de ${C.list.length}…`);try{v[i]={t:[1,0,0,-1,0,H],w:W,h:H};items.push(...ghosts(await ocrCanvas(c,say),i,w/im.width,(W-w)/2,(H-hh)/2))}catch(e){if(e.stop)throw e;miss++}}c.width=0}
+    if(items.length)await bake(doc,items,v);
+    return deliver(await doc.save(),ok.replace(/\.pdf$/i,"")+".pdf",!ocr?"":miss?"No se pudo reconocer el texto de "+(miss===1?"una página.":miss+" páginas."):items.length?"Ya puedes buscar y copiar su texto.":"No se encontró texto en las fotos.");
   },"No se pudo crear el PDF. Prueba con menos imágenes.",true);
   if(r){dropWork();if(AN)AN.dropShots();goHome();delivered(r)}
 }
-async function leaveCreator(){if(!(await canLeave()))return;dropWork();if(AN)AN.dropShots();goHome()}
+async function leaveCreator(){const v=await canLeave();if(!v)return;dropWork(v);if(AN)AN.dropShots();goHome()}

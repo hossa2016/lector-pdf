@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Accesos al mantener pulsado el icono -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="seguir" android:enabled="true" android:icon="@drawable/ac_leer"
+        android:shortcutShortLabel="@string/ac_seguir" android:shortcutLongLabel="@string/ac_seguir">
+        <intent android:action="co.hernan.lectorpdf.SEGUIR" android:targetPackage="co.hernan.lectorpdf" android:targetClass="co.hernan.lectorpdf.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="escanear" android:enabled="true" android:icon="@drawable/ac_escanear"
+        android:shortcutShortLabel="@string/ac_escanear" android:shortcutLongLabel="@string/ac_escanear">
+        <intent android:action="co.hernan.lectorpdf.ESCANEAR" android:targetPackage="co.hernan.lectorpdf" android:targetClass="co.hernan.lectorpdf.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="abrir" android:enabled="true" android:icon="@drawable/ac_abrir"
+        android:shortcutShortLabel="@string/ac_abrir" android:shortcutLongLabel="@string/ac_abrir">
+        <intent android:action="co.hernan.lectorpdf.ABRIR" android:targetPackage="co.hernan.lectorpdf" android:targetClass="co.hernan.lectorpdf.MainActivity" />
+    </shortcut>
+</shortcuts>

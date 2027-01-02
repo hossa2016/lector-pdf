@@ -26,7 +26,7 @@ public class FilesProvider extends ContentProvider {
     }
 
     static File shotFile(Context c, String name) throws FileNotFoundException {
-        if (!name.matches("[0-9]+\\.jpg")) throw new FileNotFoundException();
+        if (!name.matches("[0-9]+(-[0-9]+)?\\.(jpg|pdf)")) throw new FileNotFoundException();
         File d = new File(c.getCacheDir(), "shots");
         d.mkdirs();
         return new File(d, name);

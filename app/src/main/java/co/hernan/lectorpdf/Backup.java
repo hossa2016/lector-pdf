@@ -14,6 +14,9 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
 /** Copia completa en un ZIP: datos.json y docs/<id>. Sirve para cambiar de teléfono o reinstalar. */
 final class Backup {
     private static final int MAX_JSON = 64 << 20;
@@ -69,6 +72,8 @@ final class Backup {
                         o.write(b, 0, k);
                     }
                     json = o.toString("UTF-8");
+                    // Si los datos están dañados no se copia ningún documento
+                    try { new JSONObject(json); } catch (JSONException x) { throw new IOException("datos dañados"); }
                 } else if (json != null && n.startsWith("docs/") && DocStore.validId(n.substring(5))) {
                     String id = n.substring(5);
                     if (docs.readable(id)) continue;

@@ -218,7 +218,7 @@ function pdfTools(L){
   /* Une varios: parts=[{doc,name,keep:[índices]}]; order=[{part,i}|{blank}] con i=posición dentro de keep */
   async function merge(parts,order,size){
     const out=await L.PDFDocument.create({updateMetadata:false}),ctx=out.context,cat=out.catalog;ctx.trailerInfo.Info=undefined;
-    const root=L.PDFPageTree.withContext(ctx),ref=ctx.register(root),list=ctx.obj([]),marks=[],fields=[],add=[],lay={OCGs:[],ON:[],OFF:[],Order:[],Locked:[],RBGroups:[],AS:[]};let form=null;const used=new Set();
+    const root=L.PDFPageTree.withContext(ctx),ref=ctx.register(root),list=ctx.obj([]),marks=[],fields=[],add=[],lay={OCGs:[],ON:[],OFF:[],Order:[],Locked:[],RBGroups:[],AS:[]};let form=null,redraw=false;const used=new Set();
     for(const part of parts){
       const tr=keepPages(part.doc,part.keep,{inline:true});sweep(part.doc,tr.dead);const sc=part.doc.context,scat=part.doc.catalog,refs=tr.list.asArray();
       refs.forEach(r=>{const p=sc.lookup(r);p.delete(N("Parent"));p.delete(N("StructParents"))});
@@ -231,14 +231,14 @@ function pdfTools(L){
         lay.OFF.push(...(D instanceof PDFDict&&String(sc.lookup(D.get(N("BaseState"))))==="/OFF"?all.filter(x=>!on.includes(x)):take(D,"OFF")).map(x=>cp.copy(x)))}
       const ol=scat.get(N("Outlines"));if(ol&&sc.lookup(ol)instanceof PDFDict&&sc.lookup(ol).get(N("First"))){const o=ctx.lookup(cp.copy(ol));marks.push([part.name,o.get(N("First")),o.get(N("Last")),part])}else marks.push([part.name,null,null,part]);
       const fm=sc.lookup(scat.get(N("AcroForm")));
-      if(fm instanceof PDFDict){fm.delete(N("XFA"));const f=cp.copy(fm),fs=ctx.lookup(f.get(N("Fields")));
+      if(fm instanceof PDFDict){fm.delete(N("XFA"));if(String(sc.lookup(fm.get(N("NeedAppearances"))))==="true")redraw=true;const f=cp.copy(fm),fs=ctx.lookup(f.get(N("Fields")));
         if(fs instanceof PDFArray)for(const r of fs.asArray()){const d=ctx.lookup(r);if(!(d instanceof PDFDict))continue;let t=ctx.lookup(d.get(N("T")));t=isText(t)?t.decodeText():"campo";let u=t,k=2;while(used.has(u))u=t+" ("+k+++")";used.add(u);if(u!==t)d.set(N("T"),PDFHexString.fromText(u));if(!d.get(N("DA"))&&f.get(N("DA")))d.set(N("DA"),f.get(N("DA")));fields.push(r)}
         if(!form)form=f;else{const a=ctx.lookup(form.get(N("DR"))),b=ctx.lookup(f.get(N("DR")));if(a instanceof PDFDict&&b instanceof PDFDict){const x=ctx.lookup(a.get(N("Font"))),y=ctx.lookup(b.get(N("Font")));if(y instanceof PDFDict){if(x instanceof PDFDict){for(const[k,v]of y.entries())if(!x.get(k))x.set(k,v)}else a.set(N("Font"),y)}}else if(b instanceof PDFDict)form.set(N("DR"),b)}}
     }
     for(const o of order){if(o.blank){const p=ctx.register(L.PDFPageLeaf.withContextAndParent(ctx,ref,ctx.obj({}))),d=ctx.lookup(p);d.set(N("MediaBox"),ctx.obj([0,0,...size(o)]));list.push(p);continue}
       const r=o.part.refs[o.i];ctx.lookup(r).set(N("Parent"),ref);list.push(r)}
     root.set(N("Kids"),list);root.set(N("Count"),PDFNumber.of(list.size()));cat.set(N("Pages"),ref);
-    if(form){const a=ctx.obj([]);fields.forEach(f=>a.push(f));form.set(N("Fields"),a);if(a.size())cat.set(N("AcroForm"),ctx.register(form))}
+    if(form){const a=ctx.obj([]);fields.forEach(f=>a.push(f));form.set(N("Fields"),a);if(redraw)form.set(N("NeedAppearances"),L.PDFBool.True);if(a.size())cat.set(N("AcroForm"),ctx.register(form))}
     if(lay.OCGs.length){const arr=l=>{const a=ctx.obj([]);l.forEach(x=>a.push(x));return a},D=ctx.obj({}),oc=ctx.obj({});for(const k of["OFF","Order","Locked","RBGroups","AS"])if(lay[k].length)D.set(N(k),arr(lay[k]));oc.set(N("OCGs"),arr(lay.OCGs));oc.set(N("D"),D);cat.set(N("OCProperties"),oc)}
     if(add.length){const seen=new Set(),l=add.map(([k,v])=>{let u=k,n=2;while(seen.has(u))u=k.replace(/(\.[^.]*)?$/," ("+n+++")$1");seen.add(u);return[u,v]}).sort((x,y)=>x[0]<y[0]?-1:1),a=ctx.obj([]),t=ctx.obj({}),nm=ctx.obj({});l.forEach(([k,v])=>{a.push(PDFHexString.fromText(k));a.push(v)});t.set(N("Names"),a);nm.set(N("EmbeddedFiles"),t);cat.set(N("Names"),nm)}
     // El índice de cada documento queda bajo su nombre
@@ -257,9 +257,89 @@ function pdfTools(L){
       // La biblioteca recuerda el contenido anterior de la página: se le hace olvidar
       p.set(N("Contents"),ctx.obj([]));p.normalized=false;g.contentStream=g.contentStreamRef=g.font=g.fontKey=undefined}
     ["StructTreeRoot","MarkInfo","Threads"].forEach(k=>doc.catalog.delete(N(k)));
-    const form=ctx.lookup(doc.catalog.get(N("AcroForm")));
-    if(form instanceof PDFDict){form.delete(N("XFA"));form.delete(N("CO"));const prune=arr=>{const a=ctx.lookup(arr),n=ctx.obj([]);if(!(a instanceof PDFArray))return n;for(const r of a.asArray()){if(r instanceof PDFRef&&dead.has(r))continue;const f=ctx.lookup(r);if(!(f instanceof PDFDict))continue;if(f.get(N("Kids"))){const k=prune(f.get(N("Kids")));if(!k.size()){dead.add(r);continue}f.set(N("Kids"),k)}n.push(r)}return n};form.set(N("Fields"),prune(form.get(N("Fields"))))}
-    return dead;
+    dropFields(doc,dead);return dead;
+  }
+  /* Quita del formulario los campos cuyos recuadros ya no existen */
+  function dropFields(doc,dead){
+    const ctx=doc.context,form=ctx.lookup(doc.catalog.get(N("AcroForm")));if(!(form instanceof PDFDict))return;form.delete(N("XFA"));form.delete(N("CO"));
+    const prune=arr=>{const a=ctx.lookup(arr),n=ctx.obj([]);if(!(a instanceof PDFArray))return n;for(const r of a.asArray()){if(r instanceof PDFRef&&dead.has(r))continue;const f=ctx.lookup(r);if(!(f instanceof PDFDict))continue;if(f.get(N("Kids"))){const k=prune(f.get(N("Kids")));if(!k.size()){if(r instanceof PDFRef)dead.add(r);continue}f.set(N("Kids"),k)}n.push(r)}return n};form.set(N("Fields"),prune(form.get(N("Fields"))));
+  }
+  const nums=(ctx,a)=>{a=ctx.lookup(a);return a instanceof PDFArray?a.asArray().map(x=>{x=ctx.lookup(x);return x instanceof PDFNumber?x.asNumber():0}):null};
+  /* Dibujo de un campo o comentario: el que corresponde a su estado actual */
+  function looksOf(ctx,a){
+    const ap=ctx.lookup(a.get(N("AP")));if(!(ap instanceof PDFDict))return null;let r=ap.get(N("N")),s=ctx.lookup(r);
+    if(s instanceof PDFDict&&!(s instanceof PDFStream)){const st=ctx.lookup(a.get(N("AS")));r=st instanceof PDFName?s.get(st):null;s=r&&ctx.lookup(r)}
+    return r instanceof PDFRef&&s instanceof PDFStream?[r,s]:null;
+  }
+  /* Los campos de formulario y los cuadros de otras apps se dibujan siempre encima de la hoja. Para que lo que se añade
+     quede de verdad por encima, los que toca hit(rect) pasan a formar parte del dibujo de la página.
+     hard: ningún recuadro tocado sobrevive, tenga dibujo o no */
+  function settle(doc,index,hit,hard){
+    const ctx=doc.context,pg=doc.getPages()[index],an=ctx.lookup(pg.node.get(N("Annots"))),dead=new Set();if(!(an instanceof PDFArray))return dead;
+    const keep=ctx.obj([]),ops=[],root=ctx.lookup(doc.catalog.get(N("AcroForm"))),need=root instanceof PDFDict&&String(ctx.lookup(root.get(N("NeedAppearances"))))==="true";let form=null,any=false;
+    for(const r of an.asArray()){
+      const a=ctx.lookup(r),sub=a instanceof PDFDict?String(ctx.lookup(a.get(N("Subtype")))):"",b=a instanceof PDFDict&&nums(ctx,a.get(N("Rect")));
+      const box=b&&b.length===4&&[Math.min(b[0],b[2]),Math.min(b[1],b[3]),Math.max(b[0],b[2]),Math.max(b[1],b[3])];
+      if(!box||sub==="/Link"||sub==="/Popup"||!hard&&(sub==="/Text"||sub==="/FileAttachment")||!hit(box,sub)){keep.push(r);continue}
+      let look=looksOf(ctx,a);
+      // Sin dibujo propio, o con uno que su programa no mantiene al día: se genera a partir del valor
+      if(sub==="/Widget"&&(!look||need))try{form=form||doc.getForm();const f=form.getFields().find(f=>f.acroField.getWidgets().some(w=>w.dict===a));if(f&&f.defaultUpdateAppearances&&(f.getText?f.getText():f.getSelected?String(f.getSelected()):"")){f.defaultUpdateAppearances(form.getDefaultFont());look=looksOf(ctx,a)}}catch(e){console.warn("campo sin dibujo",e)}
+      const fl=ctx.lookup(a.get(N("F"))),flag=fl instanceof PDFNumber?fl.asNumber():0;
+      if(!look&&!hard&&!(flag&34)){keep.push(r);continue}
+      any=true;if(r instanceof PDFRef)dead.add(r);if(!look||flag&34)continue;
+      const bb=nums(ctx,look[1].dict.get(N("BBox")))||[0,0,box[2]-box[0],box[3]-box[1]],m=nums(ctx,look[1].dict.get(N("Matrix")))||[1,0,0,1,0,0];
+      const xs=[],ys=[];for(const x of[bb[0],bb[2]])for(const y of[bb[1],bb[3]]){xs.push(m[0]*x+m[2]*y+m[4]);ys.push(m[1]*x+m[3]*y+m[5])}
+      const x0=Math.min(...xs),y0=Math.min(...ys),w=Math.max(...xs)-x0,hh=Math.max(...ys)-y0;if(!(w>0&&hh>0))continue;const sx=(box[2]-box[0])/w,sy=(box[3]-box[1])/hh;
+      look[1].dict.set(N("Type"),N("XObject"));look[1].dict.set(N("Subtype"),N("Form"));
+      ops.push(L.pushGraphicsState(),L.concatTransformationMatrix(sx,0,0,sy,box[0]-x0*sx,box[1]-y0*sy),L.drawObject(pg.node.newXObject("LpA",look[0])),L.popGraphicsState());
+    }
+    if(!any)return dead;pg.node.set(N("Annots"),keep);if(ops.length)pg.pushOperators(...close(doc,index),...ops);dropFields(doc,dead);return dead;
+  }
+  /* Hay PDF que dejan abierta una transformación al final de la página: sin cerrarla, lo que se añade sale movido */
+  function close(doc,index){
+    const ctx=doc.context,p=doc.getPages()[index].node;if(p._shut)return[];p._shut=true;const cs=ctx.lookup(p.get(N("Contents")));let d=0;
+    try{for(const s of cs instanceof PDFArray?cs.asArray().map(r=>ctx.lookup(r)):cs?[cs]:[]){if(!(s instanceof L.PDFRawStream))continue;const b=L.decodePDFRawStream(s).decode();if(b.length>4e6)return[];let t="";for(let i=0;i<b.length;i+=8192)t+=String.fromCharCode.apply(null,b.subarray(i,i+8192));
+      t=t.replace(/\bID[\s][\s\S]*?\sEI(?=\s|$)/g," ").replace(/\((?:\\[\s\S]|[^\\()]|\((?:\\[\s\S]|[^\\()])*\))*\)/g," ").replace(/%[^\r\n]*/g," ");for(const m of t.matchAll(/(?:^|[\s\]>)])([qQ])(?=[\s\[<(\/]|$)/g))d=Math.max(0,d+(m[1]==="q"?1:-1))}}catch(e){return[]}
+    return Array.from({length:Math.min(d,50)},()=>L.popGraphicsState());
+  }
+  /* Pone los valores en los campos del formulario. vals={nombre: texto | nombre de la casilla marcada | "Off" | [opciones]} */
+  async function fill(doc,vals){
+    const ctx=doc.context,form=doc.getForm(),font=form.getDefaultFont(),all=new Map(form.getFields().map(f=>[f.getName(),f]));let n=0;
+    for(const[k,v]of Object.entries(vals)){const f=all.get(k);if(!f)continue;const a=f.acroField;n++;
+      if(f instanceof L.PDFCheckBox||f instanceof L.PDFRadioGroup){const on=N(String(v));a.dict.set(N("V"),on);a.dict.delete(N("I"));for(const w of a.getWidgets()){const o=w.getOnValue();w.dict.set(N("AS"),o&&String(o)===String(on)?on:N("Off"))}continue}
+      if(f instanceof L.PDFTextField){a.dict.delete(N("RV"));const max=f.getMaxLength();f.setText(max===undefined?String(v):String(v).slice(0,max));f.updateAppearances(font);continue}
+      if(f instanceof L.PDFDropdown||f instanceof L.PDFOptionList){const list=[].concat(v).filter(x=>x!==""),opts=a.getOptions().map(o=>[(o.value||o.display).decodeText(),(o.display||o.value).decodeText()]);
+        // Se dibuja lo que se lee y se guarda el valor interno
+        const show=list.map(x=>(opts.find(o=>o[0]===x)||[x,x])[1]);if(show.length)f.select(show);else f.clear();f.updateAppearances(font);const val=list.map(x=>PDFHexString.fromText(x));if(!val.length)a.dict.delete(N("V"));else a.dict.set(N("V"),val.length>1?ctx.obj(val):val[0])}}
+    const root=ctx.lookup(doc.catalog.get(N("AcroForm")));root.delete(N("NeedAppearances"));return n;
+  }
+  /* Resaltados estándar, que otros lectores reconocen y pueden quitar. list=[{p, rects:[[x0,y0,x1,y1] en el PDF], color:[r,g,b], text}] */
+  function highlight(doc,list){
+    const ctx=doc.context,pages=doc.getPages();
+    for(const x of list){const pg=pages[x.p-1],q=[],f=v=>Math.round(v*100)/100,X=x.rects.flatMap(r=>[r[0],r[2]]),Y=x.rects.flatMap(r=>[r[1],r[3]]),box=[Math.min(...X),Math.min(...Y),Math.max(...X),Math.max(...Y)].map(f);
+      let d="/G gs "+x.color.map(f).join(" ")+" rg ";for(const r of x.rects){q.push(r[0],r[3],r[2],r[3],r[0],r[1],r[2],r[1]);d+=[r[0],r[1],r[2]-r[0],r[3]-r[1]].map(f).join(" ")+" re "}
+      const ap=ctx.register(ctx.stream(d+"f",{Type:"XObject",Subtype:"Form",BBox:box,Resources:{ExtGState:{G:{Type:"ExtGState",BM:"Multiply"}}},Group:{S:"Transparency"}}));
+      const a=ctx.obj({Type:"Annot",Subtype:"Highlight",Rect:box,QuadPoints:q.map(f),C:x.color.map(f),F:4,AP:{N:ap}});a.set(N("P"),pg.ref);if(x.text)a.set(N("Contents"),PDFHexString.fromText(x.text));pg.node.addAnnot(ctx.register(a))}
+  }
+  /* Vuelve a comprimir solo las fotos; el texto y los dibujos no se tocan. code(bytes|{rgb,w,h,n}, w, h) devuelve {bytes,w,h} en JPG */
+  async function photos(doc,code,say){
+    const ctx=doc.context,name=(d,k)=>String(ctx.lookup(d.get(N(k)))),num=(d,k)=>{const x=ctx.lookup(d.get(N(k)));return x instanceof PDFNumber?x.asNumber():0},list=[];let saved=0,k=0;
+    for(const[r,s]of ctx.enumerateIndirectObjects())if(s instanceof L.PDFRawStream&&name(s.dict,"Subtype")==="/Image"&&s.contents.length>2e4)list.push([r,s]);
+    for(const[r,s]of list){k++;if(say)await say(`Foto ${k} de ${list.length}…`);const d=s.dict;if(d.get(N("Decode"))||ctx.lookup(d.get(N("Mask")))instanceof PDFArray||name(d,"ImageMask")==="true"||num(d,"BitsPerComponent")!==8)continue;
+      let fl=ctx.lookup(d.get(N("Filter")));if(fl instanceof PDFArray)fl=fl.size()===1?ctx.lookup(fl.get(0)):null;
+      let cs=ctx.lookup(d.get(N("ColorSpace"))),n=0;if(cs instanceof PDFArray&&String(ctx.lookup(cs.get(0)))==="/ICCBased"){const p=ctx.lookup(cs.get(1));n=p instanceof PDFStream?num(p.dict,"N"):0}else n={"/DeviceRGB":3,"/DeviceGray":1}[String(cs)]||0;
+      if(n!==1&&n!==3)continue;const w=num(d,"Width"),hh=num(d,"Height");let out=null;
+      try{if(String(fl)==="/DCTDecode")out=await code(s.contents,w,hh);
+        else if(String(fl)==="/FlateDecode"&&!d.get(N("DecodeParms"))){const px=L.decodePDFRawStream(s).decode();if(px.length>=w*hh*n)out=await code({px,n},w,hh)}}catch(e){console.warn("foto sin cambios",e)}
+      if(!out||out.bytes.length>s.contents.length*.9)continue;saved+=s.contents.length-out.bytes.length;
+      const nd=d.clone(ctx);nd.set(N("Filter"),N("DCTDecode"));nd.delete(N("DecodeParms"));nd.set(N("Width"),PDFNumber.of(out.w));nd.set(N("Height"),PDFNumber.of(out.h));if(n===1)nd.set(N("ColorSpace"),N("DeviceRGB"));ctx.assign(r,L.PDFRawStream.of(nd,out.bytes))}
+    return saved;
+  }
+  /* Un PDF/A modificado ya no cumple la norma: la copia no debe decir que sí */
+  function unclaim(doc){
+    const ctx=doc.context,r=doc.catalog.get(N("Metadata")),m=ctx.lookup(r);if(!(m instanceof L.PDFRawStream))return;
+    try{const t=new TextDecoder().decode(L.decodePDFRawStream(m).decode());if(!/pdfaid:/.test(t))return;const u=t.replace(/<pdfaid:(\w+)>[\s\S]*?<\/pdfaid:\1>/g,"").replace(/\spdfaid:\w+=("[^"]*"|'[^']*')/g,"");
+      doc.catalog.set(N("Metadata"),ctx.register(ctx.stream(new TextEncoder().encode(u),{Type:"Metadata",Subtype:"XML"})))}catch(e){}
   }
   /* Autor, programa, fechas y metadatos XMP; también quién escribió cada comentario, quién hizo las capas y los datos de las fotos JPG */
   function anonymize(doc){
@@ -277,5 +357,5 @@ function pdfTools(L){
     while(i+4<=u.length&&u[i]===255&&u[i+1]!==218){const m=u[i+1],n=2+(u[i+2]<<8|u[i+3]);if(i+n>u.length)return u;if(m===225||m===237||m===254)cut+=n;else keep.push(u.subarray(i,i+n));i+=n}
     if(!cut)return u;keep.push(u.subarray(i));const o=new Uint8Array(u.length-cut);let k=0;for(const x of keep){o.set(x,k);k+=x.length}return o;
   }
-  return {keepPages,blank,relabel,sweep,merge,wipe,anonymize,unshare,files:doc=>files(doc.context,doc.catalog)};
+  return {keepPages,blank,relabel,sweep,merge,wipe,anonymize,unshare,settle,close,fill,highlight,photos,unclaim,files:doc=>files(doc.context,doc.catalog)};
 }

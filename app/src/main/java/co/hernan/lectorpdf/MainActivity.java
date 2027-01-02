@@ -89,7 +89,8 @@ public class MainActivity extends Activity {
     private Runnable ttsNext;
     private TextRecognizer ocr;
     private static volatile boolean exporting = false;
-    private volatile boolean dropped = false; // el usuario canceló el PDF que estaba llegando
+    private volatile CancellationSignal incoming; // el PDF que está llegando de otra app
+    private boolean restored = false; // Android había cerrado la app y la devuelve donde iba
     private AudioFocusRequest focus;
     private boolean speaking = false;
 
@@ -97,8 +98,11 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         docs = new DocStore(this);
-        if (state == null) work.execute(() -> { if (!exporting) { docs.cleanTemps(); checkBackup(); } cleanShots(); });
+        // Antes que nada, y también al volver desde Recientes: es justo cuando el teléfono pudo cortar la copia
+        if (!exporting) checkBackup(state == null);
+        if (state == null) work.execute(() -> { if (!exporting) docs.cleanTemps(); cleanShots(); });
         else {
+            restored = true;
             saveId = state.getString("saveId");
             String s = state.getString("shot");
             if (s != null) shot = Uri.parse(s);
@@ -115,7 +119,7 @@ public class MainActivity extends Activity {
         s.setBuiltInZoomControls(false);
         s.setSupportZoom(false);
         s.setTextZoom(100);
-        web.addJavascriptInterface(new Bridge(), "Android");
+        web.addJavascriptInterface(bridge, "Android");
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) { return serve(req.getUrl()); }
@@ -222,9 +226,9 @@ public class MainActivity extends Activity {
     private File backupFile(boolean started) { return new File(getNoBackupFilesDir(), started ? "respaldo.enmarcha" : "respaldo.json"); }
 
     /** Si la app se cerró a mitad de una copia, ese archivo quedó incompleto: hay que decirlo. */
-    private void checkBackup() {
+    private void checkBackup(boolean fresh) {
         if (backupFile(true).delete()) toast("La última copia de seguridad no terminó y está incompleta. Vuelve a crearla.");
-        backupFile(false).delete();
+        if (fresh) backupFile(false).delete(); // si no, el usuario aún puede estar eligiendo dónde guardarla
     }
 
     private boolean night() {
@@ -245,6 +249,14 @@ public class MainActivity extends Activity {
     private void handle(Intent intent) {
         // Volver desde Recientes repite el mensaje anterior, ya sin permiso para leer el archivo
         if (intent == null || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        String act = intent.getAction() == null ? "" : intent.getAction();
+        if (act.startsWith("co.hernan.lectorpdf.")) {
+            String k = act.substring(20);
+            if (k.equals("ABRIR")) bridge.pick();
+            else if (k.equals("ESCANEAR") || k.equals("SEGUIR")) jsSoon("window.onShortcut&&onShortcut('" + (k.equals("SEGUIR") ? "read" : "scan") + "')");
+            return;
+        }
+        if (receive(intent, act)) return;
         Uri uri = null;
         try {
             if (Intent.ACTION_VIEW.equals(intent.getAction())) uri = intent.getData();
@@ -255,12 +267,63 @@ public class MainActivity extends Activity {
         } catch (RuntimeException ignored) { }
         if (uri == null) return;
         if (!"content".equals(uri.getScheme()) || FilesProvider.AUTH.equals(uri.getAuthority())) { toast("No se pudo abrir ese archivo"); return; }
-        dropped = false;
-        js("window.onIncoming&&onIncoming()");
-        setDocument(uri, false);
+        CancellationSignal stop = new CancellationSignal(), before = incoming;
+        incoming = stop;
+        if (before != null) before.cancel(); // vale el último que se mandó
+        jsSoon("window.onIncoming&&onIncoming()");
+        setDocument(uri, false, stop);
     }
 
-    private void setDocument(Uri uri, boolean persistable) {
+    /** Fotos, o varios PDF a la vez, compartidos desde otra app: se copian y la página decide qué hacer con ellos. */
+    private boolean receive(Intent intent, String act) {
+        boolean many = Intent.ACTION_SEND_MULTIPLE.equals(act), photo = intent.getType() != null && intent.getType().startsWith("image/");
+        if (!many && !(photo && Intent.ACTION_SEND.equals(act))) return false;
+        List<Uri> l = new ArrayList<>();
+        try {
+            Object o = intent.getExtras() == null ? null : intent.getExtras().get(Intent.EXTRA_STREAM);
+            if (o instanceof Uri) l.add((Uri) o);
+            else if (o instanceof List) for (Object x : (List<?>) o) if (x instanceof Uri) l.add((Uri) x);
+        } catch (RuntimeException ignored) { }
+        if (l.size() == 1 && !photo) { setShared(l.get(0)); return true; }
+        work.execute(() -> {
+            JSONArray out = new JSONArray();
+            long t = System.currentTimeMillis();
+            int n = 0;
+            for (Uri u : l) {
+                if (n >= 100 || !"content".equals(u.getScheme()) || FilesProvider.AUTH.equals(u.getAuthority())) continue;
+                String f = t + "-" + n++ + (photo ? ".jpg" : ".pdf");
+                try {
+                    File to = FilesProvider.shotFile(this, f);
+                    try (InputStream in = getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(to)) {
+                        if (in == null) continue;
+                        Backup.copy(in, o);
+                    }
+                    out.put(new JSONObject().put("f", f).put("n", nameOf(u, f)));
+                } catch (Exception ignored) { }
+            }
+            if (out.length() == 0) { toast("No se pudieron recibir los archivos"); return; }
+            jsSoon("window.onShared&&onShared('" + (photo ? "img" : "pdf") + "'," + safe(out.toString()) + ")");
+        });
+        return true;
+    }
+
+    private void setShared(Uri uri) {
+        if (!"content".equals(uri.getScheme()) || FilesProvider.AUTH.equals(uri.getAuthority())) { toast("No se pudo abrir ese archivo"); return; }
+        CancellationSignal stop = new CancellationSignal();
+        incoming = stop;
+        jsSoon("window.onIncoming&&onIncoming()");
+        setDocument(uri, false, stop);
+    }
+
+    private String nameOf(Uri uri, String other) {
+        try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            int n = c == null ? -1 : c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+            if (n >= 0 && c.moveToFirst() && !c.isNull(n)) return c.getString(n);
+        } catch (Exception ignored) { }
+        return other;
+    }
+
+    private void setDocument(Uri uri, boolean persistable, CancellationSignal stop) {
         work.execute(() -> {
             String name = uri.getLastPathSegment();
             long size = -1;
@@ -273,13 +336,15 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) { }
             if (name == null || name.isEmpty()) name = "documento.pdf";
             try {
-                String id = docs.register(uri, name, persistable);
-                String code = "window.openFromApp&&openFromApp(" + JSONObject.quote(id) + "," + JSONObject.quote(name) + "," + size + ")";
-                if (dropped) return;
-                jsSoon(code);
+                String id = docs.register(uri, name, persistable, stop);
+                String code = "window.openFromApp&&openFromApp(" + JSONObject.quote(id) + "," + JSONObject.quote(name) + "," + size + "," + !persistable + ")";
+                if (incoming == stop) incoming = null;
+                if (!stop.isCanceled()) jsSoon(code);
             } catch (Exception e) {
-                js("window.onIncomingEnd&&onIncomingEnd()");
-                if (!dropped) toast(e instanceof DocStore.NotPdf ? "Ese archivo no es un PDF" : "No se pudo abrir ese archivo");
+                if (stop.isCanceled()) return; // lo canceló el usuario, o llegó otro después
+                if (incoming == stop) incoming = null;
+                jsSoon("window.onIncomingEnd&&onIncomingEnd()");
+                toast(e instanceof DocStore.NotPdf ? "Ese archivo no es un PDF" : docs.free() < (20L << 20) ? "No hay espacio en el teléfono para abrir ese archivo" : "No se pudo abrir ese archivo");
             }
         });
     }
@@ -298,7 +363,7 @@ public class MainActivity extends Activity {
         String path = url.getPath() == null ? "/" : url.getPath();
         try {
             if (path.startsWith("/doc/")) return new WebResourceResponse("application/pdf", null, 200, "OK", h, docs.open(path.substring(5)));
-            if (path.startsWith("/shot/")) return new WebResourceResponse("image/jpeg", null, 200, "OK", h, new FileInputStream(FilesProvider.shotFile(this, path.substring(6))));
+            if (path.startsWith("/shot/")) return new WebResourceResponse(FilesProvider.mime(path), null, 200, "OK", h, new FileInputStream(FilesProvider.shotFile(this, path.substring(6))));
             String file = path.substring(1);
             if (file.isEmpty()) file = "index.html";
             String mime = file.endsWith(".html") ? "text/html" : file.endsWith(".js") ? "application/javascript"
@@ -311,7 +376,7 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         boolean ok = res == RESULT_OK;
-        if (req == PICK && ok && data != null && data.getData() != null) setDocument(data.getData(), true);
+        if (req == PICK && ok && data != null && data.getData() != null) setDocument(data.getData(), true, new CancellationSignal());
         if (req == CHOOSE || req == CAMERA) {
             Uri[] out = null;
             if (ok && req == CAMERA && shot != null) out = new Uri[]{shot};
@@ -378,7 +443,7 @@ public class MainActivity extends Activity {
                     if (out == null) throw new java.io.IOException();
                     n = Backup.write(docs, o.getString("json"), ids, out);
                 }
-                say = n == 0 ? "Copia guardada" : "Copia guardada, pero " + n + (n == 1 ? " documento ya no estaba en el teléfono y no se incluyó" : " documentos ya no estaban en el teléfono y no se incluyeron");
+                say = n == 0 ? "Copia guardada" : "Copia guardada, pero " + n + (n == 1 ? " documento no se pudo leer (está en la nube o se borró) y no se incluyó" : " documentos no se pudieron leer (están en la nube o se borraron) y no se incluyeron");
             } catch (Exception e) {
                 // Una copia a medias engaña: se borra
                 try { DocumentsContract.deleteDocument(getContentResolver(), to); } catch (Exception ignored) { }
@@ -449,8 +514,9 @@ public class MainActivity extends Activity {
         if (ttsState == 1) return;
         ttsState = 1;
         tts = new TextToSpeech(this, st -> runOnUiThread(() -> {
-            if (tts == null || isDestroyed()) return; // se cerró mientras arrancaba
-            ttsState = st == TextToSpeech.SUCCESS ? 2 : 3;
+            if (isDestroyed()) return; // se cerró mientras arrancaba
+            // Sin motor de voz Android contesta antes de entregar el objeto: también hay que avisar
+            ttsState = st == TextToSpeech.SUCCESS && tts != null ? 2 : 3;
             if (ttsState == 2) tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                 @Override public void onStart(String id) { }
                 @Override public void onDone(String id) { spoken(id, true); }
@@ -503,7 +569,11 @@ public class MainActivity extends Activity {
     }
 
     private final AudioManager.OnAudioFocusChangeListener focusChange = c -> {
-        if (c == AudioManager.AUDIOFOCUS_LOSS || c == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) js("window.onAudioLost&&onAudioLost()");
+        if (c == AudioManager.AUDIOFOCUS_LOSS) js("window.onAudioLost&&onAudioLost()");
+        else if (c == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) { // una llamada o un mensaje: se calla sin soltar el turno
+            js("window.onAudioLost&&onAudioLost(true)");
+            if (tts != null && ttsState == 2) tts.stop();
+        } else if (c == AudioManager.AUDIOFOCUS_GAIN) js("window.onAudioBack&&onAudioBack()");
     };
 
     /** Prefiere una voz que funcione sin internet: el texto del PDF no debería salir del teléfono. */
@@ -525,6 +595,8 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) { }
         return true;
     }
+
+    private final Bridge bridge = new Bridge();
 
     private class Bridge {
         private File out;
@@ -596,7 +668,60 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void rename(String id, String name) { docs.rename(id, name); }
-        @JavascriptInterface public void cancelIncoming() { dropped = true; docs.cancelIncoming(); }
+        @JavascriptInterface public void cancelIncoming() { CancellationSignal c = incoming; incoming = null; if (c != null) c.cancel(); }
+        @JavascriptInterface public boolean readable(String id) { return docs.readable(id); }
+        @JavascriptInterface public boolean known(String id) { return docs.known(id); }
+        /** Solo la primera vez: si se recarga la página por un fallo, no se vuelve a abrir lo que pudo causarlo. */
+        @JavascriptInterface public boolean restored() { boolean r = restored; restored = false; return r; }
+        @JavascriptInterface public void leave() { runOnUiThread(() -> moveTaskToBack(true)); }
+
+        @JavascriptInterface
+        public void keep(String id) {
+            save.execute(() -> {
+                boolean ok = true;
+                try { docs.keep(id); } catch (Exception e) { ok = false; }
+                js("window.onKept&&onKept(" + JSONObject.quote(id) + "," + ok + ")");
+            });
+        }
+
+        @JavascriptInterface
+        public void shareText(String t) {
+            runOnUiThread(() -> {
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType("text/plain");
+                i.putExtra(Intent.EXTRA_TEXT, t);
+                try { startActivity(Intent.createChooser(i, "Compartir")); } catch (Exception e) { toast("El texto es demasiado largo para compartirlo"); }
+            });
+        }
+
+        @JavascriptInterface
+        public void shareMany(String ids) {
+            runOnUiThread(() -> {
+                try {
+                    JSONArray a = new JSONArray(ids);
+                    ArrayList<Uri> l = new ArrayList<>();
+                    ClipData c = null;
+                    String mime = null;
+                    for (int k = 0; k < a.length(); k++) {
+                        String id = a.getString(k);
+                        if (!DocStore.validId(id)) continue;
+                        String name = docs.name(id);
+                        Uri u = FilesProvider.doc(id, name);
+                        l.add(u);
+                        if (c == null) c = ClipData.newRawUri(name, u); else c.addItem(new ClipData.Item(u));
+                        mime = mime == null || mime.equals(FilesProvider.mime(name)) ? FilesProvider.mime(name) : "*/*";
+                    }
+                    if (l.isEmpty()) return;
+                    Intent i = new Intent(Intent.ACTION_SEND_MULTIPLE);
+                    i.setType(mime);
+                    i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, l);
+                    i.setClipData(c);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(i, "Compartir"));
+                } catch (Exception e) { toast("No se pudo compartir"); }
+            });
+        }
+
         @JavascriptInterface public void forget(String id) { docs.forget(id); }
 
         @JavascriptInterface
@@ -636,7 +761,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void speak(String id, String text, String lang, float rate) {
             runOnUiThread(() -> withVoice(() -> {
-                if (ttsState != 2) { spoken(id, false); return; }
+                if (ttsState != 2) { noVoice(id); resetVoice(); return; }
                 if (!pickVoice(Locale.forLanguageTag(lang))) { noVoice(id); return; }
                 audio(true);
                 tts.setSpeechRate(rate);
@@ -668,7 +793,7 @@ public class MainActivity extends Activity {
                 Set<String> keep = new HashSet<>();
                 JSONArray a = new JSONArray(ids);
                 for (int i = 0; i < a.length(); i++) keep.add(a.getString(i));
-                if (keep.size() > 1) work.execute(() -> docs.prune(keep));
+                if (!keep.isEmpty()) work.execute(() -> docs.prune(keep));
             } catch (Exception ignored) { }
         }
 

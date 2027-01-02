@@ -117,3 +117,30 @@ p.docinfo[Name.Title] = String("Manual de prueba"); p.save("capas.pdf")
 p = fotos(3); g = p.pages[0]; im = g.Resources.XObject.Im1; q = p.pages[1]
 g.Resources.Font.T3 = Dictionary(Type=Name.Font, Subtype=Name.Type3, FontBBox=Array([0, 0, 300, 200]), FontMatrix=Array([1, 0, 0, 1, 0, 0]), FirstChar=65, LastChar=65, Widths=Array([300]), Encoding=Dictionary(Differences=Array([65, Name.a])), CharProcs=Dictionary(a=p.make_indirect(Stream(p, b"300 0 d0 q 300 0 0 200 0 0 cm /Im1 Do Q"))))
 g.Contents = Stream(p, b"BT /T3 1 Tf 50 300 Td (A) Tj ET"); im2 = q.Resources.XObject.Im2; q.Resources.XObject = Dictionary({"/\u00d1u": im2}); q.Contents = Stream(p, b"q 300 0 0 200 50 300 cm /#c3#91u Do Q"); p.save("raro.pdf")
+
+# Formulario con casillas, listas y opciones; otro igual sin dibujar sus valores, como los de muchos sistemas; comentarios de otra app; hojas de distinto ancho
+from reportlab.lib import colors
+from pikepdf import Array as A, Dictionary as D, Name as N, String as S
+c = canvas.Canvas("form.pdf", pagesize=(595, 842)); f = c.acroForm; c.setFont("Helvetica", 12)
+for i, t in enumerate(["Nombre", "Cedula", "Fecha", "Ciudad", "Idiomas", "Acepta", "Estado civil", "Observaciones"]): c.drawString(50, 760 - i * 50, t)
+f.textfield(name="nombre", x=180, y=750, width=300, height=24, fillColor=colors.Color(.9, .95, 1), value="")
+f.textfield(name="cedula", x=180, y=700, width=300, height=24, fillColor=colors.Color(.9, .95, 1), value="CC-99887766")
+f.textfield(name="fecha", x=180, y=650, width=120, height=24, value="")
+f.choice(name="ciudad", x=180, y=600, width=160, height=24, options=["Bogota", "Medellin", "Cali"], value="Cali")
+f.listbox(name="idiomas", x=180, y=535, width=160, height=50, options=["Espanol", "Ingles", "Frances"], value="Ingles")
+f.checkbox(name="acepta", x=180, y=505, size=20, checked=True)
+f.radio(name="estado", value="soltero", x=180, y=455, size=20, selected=True); f.radio(name="estado", value="casado", x=230, y=455, size=20)
+f.textfield(name="obs", x=180, y=360, width=300, height=70, value="", fieldFlags="multiline"); c.showPage(); c.save()
+p = pikepdf.open("form.pdf")
+for w in p.pages[0].Annots:
+    if "/AP" in w and w.get("/FT") != N.Btn and "/Parent" not in w: del w.AP
+    if w.get("/T") == "nombre": w.V = S("Ana Pérez")
+p.Root.AcroForm.NeedAppearances = True; p.save("form_na.pdf")
+c = canvas.Canvas("_t.pdf", pagesize=(595, 842)); c.setFont("Helvetica", 14); c.drawString(60, 700, "Clausula primera: el canon es de 900000 pesos."); c.drawString(60, 660, "Cuenta 12345678"); c.save()
+p = pikepdf.open("_t.pdf"); fu = p.make_indirect(D(Type=N.Font, Subtype=N.Type1, BaseFont=N.Helvetica))
+x = Stream(p, b"1 1 .8 rg 0 0 240 30 re f BT 0 g /F 14 Tf 6 10 Td (NOTA PRIVADA 555) Tj ET"); x.Type = N.XObject; x.Subtype = N.Form; x.BBox = A([0, 0, 240, 30]); x.Resources = D(Font=D(F=fu))
+p.pages[0].Annots = A([p.make_indirect(D(Type=N.Annot, Subtype=N.Text, Rect=A([400, 695, 420, 715]), Contents=S("Revisar este valor con el abogado"), T=S("Carlos"), Name=N.Comment, F=4)),
+    p.make_indirect(D(Type=N.Annot, Subtype=N.FreeText, Rect=A([60, 600, 300, 630]), Contents=S("NOTA PRIVADA 555"), DA=S("/F 14 Tf 0 g"), F=4, AP=D(N=p.make_indirect(x))))]); p.save("coment.pdf")
+c = canvas.Canvas("mixto.pdf")
+for i, m in enumerate([(595, 842), (842, 595), (420, 595)]): c.setPageSize(m); c.setFont("Helvetica", 12); c.drawString(60, 400, f"Hoja {i + 1}"); c.showPage()
+c.save()

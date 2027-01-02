@@ -1,0 +1,156 @@
+=== android.app.Activity
+public class Activity extends Context { protected boolean destroyed; public static Intent lastStarted; public boolean finished; Window win=new Window(); Intent it=new Intent();
+ public static Thread ui; public static final java.util.concurrent.LinkedBlockingQueue<Runnable> q=new java.util.concurrent.LinkedBlockingQueue<>();
+ public static final int RESULT_OK=-1;
+ protected void onCreate(Bundle b){} protected void onSaveInstanceState(Bundle b){} protected void onNewIntent(Intent i){} public void onConfigurationChanged(Configuration c){} protected void onDestroy(){destroyed=true;} protected void onActivityResult(int a,int b,Intent c){} public void onBackPressed(){finish();}
+ public boolean moveTaskToBack(boolean b){return true;} public void finish(){finished=true;} public boolean isFinishing(){return finished;} public boolean isDestroyed(){return destroyed;} public void recreate(){}
+ public void setContentView(View v){} public Window getWindow(){return win;} public Intent getIntent(){return it;} public void setIntent(Intent i){it=i;}
+ public void startActivityForResult(Intent i,int r){lastStarted=i;} public void startActivity(Intent i){lastStarted=i;}
+ public void runOnUiThread(Runnable r){ if(Thread.currentThread()==ui) r.run(); else q.add(r);} }
+=== android.content.Context
+public class Context { public static final int MODE_PRIVATE=0; public static final String AUDIO_SERVICE="a",CLIPBOARD_SERVICE="c",PRINT_SERVICE="p"; public static File root=new File("/tmp/dobles"); public static ContentResolver cr=new ContentResolver(); static Map<String,SharedPreferences> sp=new HashMap<>();
+ public Context getApplicationContext(){return this;} public SharedPreferences getSharedPreferences(String n,int m){return sp.computeIfAbsent(n,k->new SharedPreferences());} static File d(String n){File f=new File(root,n);f.mkdirs();return f;}
+ public File getNoBackupFilesDir(){return d("nb");} public File getCacheDir(){return d("cache");} public ContentResolver getContentResolver(){return cr;} public Object getSystemService(String s){return s.equals("a")?new android.media.AudioManager():s.equals("c")?new ClipboardManager():new android.print.PrintManager();}
+ public Resources getResources(){return new Resources();} public AssetManager getAssets(){return new AssetManager();} }
+=== android.content.SharedPreferences
+public class SharedPreferences { Map<String,String> m=Collections.synchronizedMap(new LinkedHashMap<>()); public String getString(String k,String d){return m.getOrDefault(k,d);} public Map<String,?> getAll(){return new HashMap<>(m);} public Editor edit(){return new Editor();}
+ public class Editor{ public Editor putString(String k,String v){m.put(k,v);return this;} public Editor remove(String k){m.remove(k);return this;} public void apply(){} } }
+=== android.content.ContentResolver
+public class ContentResolver { public interface Src{ InputStream open() throws IOException; } public static Map<String,Src> files=new java.util.concurrent.ConcurrentHashMap<>(); public static Map<String,Long> queryDelay=new HashMap<>(); public static List<String> log=Collections.synchronizedList(new ArrayList<>());
+ InputStream op(Uri u) throws IOException { Src s=files.get(u.toString()); if(s==null) throw new FileNotFoundException(u.toString()); log.add("open "+u); return s.open(); }
+ public InputStream openInputStream(Uri u) throws FileNotFoundException { try{return op(u);}catch(FileNotFoundException e){throw e;}catch(IOException e){throw new FileNotFoundException();} }
+ public AssetFileDescriptor openAssetFileDescriptor(Uri u,String m,CancellationSignal c) throws FileNotFoundException { c.throwIfCanceled(); return new AssetFileDescriptor(openInputStream(u)); }
+ public ParcelFileDescriptor openFileDescriptor(Uri u,String m) throws FileNotFoundException { return null; }
+ public OutputStream openOutputStream(Uri u,String m) throws FileNotFoundException { return new FileOutputStream(u.toString().replace("content://","/tmp/dobles/")); }
+ public void takePersistableUriPermission(Uri u,int f){} public void releasePersistableUriPermission(Uri u,int f){}
+ public Cursor query(Uri u,String[] a,String b,String[] c,String d){ try{Thread.sleep(queryDelay.getOrDefault(u.toString(),0L));}catch(InterruptedException e){} return null; } }
+=== android.content.Intent
+public class Intent { public static final String ACTION_VIEW="V",ACTION_SEND="S",ACTION_SEND_MULTIPLE="SM",EXTRA_TEXT="tx",EXTRA_STREAM="st",EXTRA_TITLE="t",EXTRA_ALLOW_MULTIPLE="m",EXTRA_MIME_TYPES="mt",ACTION_GET_CONTENT="g",ACTION_OPEN_DOCUMENT="o",ACTION_CREATE_DOCUMENT="c",ACTION_DIAL="d",CATEGORY_OPENABLE="co"; public static final int FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY=1,FLAG_GRANT_READ_URI_PERMISSION=2,FLAG_GRANT_WRITE_URI_PERMISSION=4,FLAG_GRANT_PERSISTABLE_URI_PERMISSION=8;
+ String a;Uri d;int f;Bundle b; ClipData c; public Intent(){} public Intent(String a){this.a=a;} public Intent(String a,Uri d){this.a=a;this.d=d;} public String getAction(){return a;} public Uri getData(){return d;} public int getFlags(){return f;} public Bundle getExtras(){return b;} public ClipData getClipData(){return c;}
+ public Intent putExtra(String k,Object v){return this;} public Intent putExtra(String k,String[] v){return this;} public Intent addFlags(int x){return this;} public Intent addCategory(String x){return this;} public Intent setType(String x){ty=x;return this;} String ty; public String getType(){return ty;} public Intent con(Bundle x){b=x;return this;} public Intent putParcelableArrayListExtra(String k,ArrayList<?> v){return this;} public void setClipData(ClipData x){} public static Intent createChooser(Intent i,String s){return i;} }
+=== android.content.ClipData
+public class ClipData { public static class Item{public Item(Uri u){} public Uri getUri(){return null;}} public void addItem(Item i){} public static ClipData newRawUri(String a,Uri u){return null;} public static ClipData newPlainText(String a,String u){return null;} public int getItemCount(){return 0;} public Item getItemAt(int i){return null;} }
+=== android.content.ClipboardManager
+public class ClipboardManager { public void setPrimaryClip(ClipData c){} }
+=== android.content.ContentValues
+public class ContentValues {}
+=== android.content.ContentProvider
+public abstract class ContentProvider { public Context getContext(){return new Context();} public abstract boolean onCreate(); public ParcelFileDescriptor openFile(Uri u,String m) throws FileNotFoundException{return null;} public abstract Cursor query(Uri u,String[] p,String s,String[] a,String o); public abstract String getType(Uri u); public abstract Uri insert(Uri u,ContentValues v); public abstract int delete(Uri u,String s,String[] a); public abstract int update(Uri u,ContentValues v,String s,String[] a); }
+=== android.content.res.AssetFileDescriptor
+public class AssetFileDescriptor implements Closeable { InputStream i; public AssetFileDescriptor(InputStream i){this.i=i;} public FileInputStream createInputStream() throws IOException { return new FileInputStream("/dev/null"){ public int read(byte[] b) throws IOException{return i.read(b);} }; } public void close() throws IOException{i.close();} }
+=== android.content.res.Configuration
+public class Configuration { public static final int UI_MODE_NIGHT_MASK=48,UI_MODE_NIGHT_YES=32; public int uiMode; public float fontScale=1; }
+=== android.content.res.Resources
+public class Resources { public Configuration getConfiguration(){return new Configuration();} }
+=== android.content.res.AssetManager
+public class AssetManager { public InputStream open(String s) throws IOException{throw new FileNotFoundException();} }
+=== android.database.Cursor
+public interface Cursor extends Closeable { boolean moveToFirst(); int getColumnIndex(String s); boolean isNull(int i); String getString(int i); long getLong(int i); void close(); }
+=== android.database.MatrixCursor
+public class MatrixCursor implements Cursor { public MatrixCursor(String[] s,int n){} public void addRow(Object[] o){} public boolean moveToFirst(){return false;} public int getColumnIndex(String s){return -1;} public boolean isNull(int i){return true;} public String getString(int i){return null;} public long getLong(int i){return 0;} public void close(){} }
+=== android.graphics.Bitmap
+public class Bitmap {}
+=== android.graphics.BitmapFactory
+public class BitmapFactory { public static Bitmap decodeByteArray(byte[] b,int a,int c){return null;} }
+=== android.graphics.Color
+public class Color { public static int parseColor(String s){return 0;} }
+=== android.graphics.Rect
+public class Rect { public int left,top; public int width(){return 0;} public int height(){return 0;} }
+=== android.media.AudioAttributes
+public class AudioAttributes { public static final int USAGE_MEDIA=1,CONTENT_TYPE_SPEECH=1; public static class Builder{ public Builder setUsage(int i){return this;} public Builder setContentType(int i){return this;} public AudioAttributes build(){return null;} } }
+=== android.media.AudioFocusRequest
+public class AudioFocusRequest { public static class Builder{ public Builder(int i){} public Builder setAudioAttributes(AudioAttributes a){return this;} public Builder setOnAudioFocusChangeListener(AudioManager.OnAudioFocusChangeListener l){return this;} public AudioFocusRequest build(){return null;} } }
+=== android.media.AudioManager
+public class AudioManager { public interface OnAudioFocusChangeListener{void onAudioFocusChange(int c);} public static final int AUDIOFOCUS_GAIN=1,AUDIOFOCUS_LOSS=-1,AUDIOFOCUS_LOSS_TRANSIENT=-2,STREAM_MUSIC=3,AUDIOFOCUS_REQUEST_GRANTED=1; public int requestAudioFocus(AudioFocusRequest r){return 1;} public int requestAudioFocus(OnAudioFocusChangeListener l,int a,int b){return 1;} public int abandonAudioFocusRequest(AudioFocusRequest r){return 1;} public int abandonAudioFocus(OnAudioFocusChangeListener l){return 1;} }
+=== android.net.Uri
+public class Uri { String s; Uri(String s){this.s=s;} public static Uri parse(String s){return new Uri(s);} public String toString(){return s;} public String getScheme(){int i=s.indexOf(':');return i<0?null:s.substring(0,i);} public String getAuthority(){String[] p=s.split("/");return p.length>2?p[2]:null;} public String getHost(){return getAuthority();} public String getPath(){int i=s.indexOf('/',s.indexOf("//")+2);return i<0?"":s.substring(i);} public String getLastPathSegment(){return s.substring(s.lastIndexOf('/')+1);} public List<String> getPathSegments(){List<String> l=new ArrayList<>(Arrays.asList(getPath().split("/")));l.removeIf(String::isEmpty);return l;}
+ public static class Builder{String t="";public Builder scheme(String x){t=x+"://";return this;} public Builder authority(String x){t+=x;return this;} public Builder appendPath(String x){t+="/"+x;return this;} public Uri build(){return new Uri(t);}} }
+=== android.os.Build
+public class Build { public static class VERSION{public static int SDK_INT=34;} }
+=== android.os.Bundle
+public class Bundle { Map<String,Object> m=new HashMap<>(); public String getString(String k){return (String)m.get(k);} public void putString(String k,String v){m.put(k,v);} public void put(String k,Object v){m.put(k,v);} public Object get(String k){return m.get(k);} }
+=== android.os.OperationCanceledException
+public class OperationCanceledException extends RuntimeException {}
+=== android.os.CancellationSignal
+public class CancellationSignal { boolean c; OnCancelListener l; public interface OnCancelListener{void onCancel();} public synchronized boolean isCanceled(){return c;} public void throwIfCanceled(){if(isCanceled())throw new OperationCanceledException();} public void cancel(){OnCancelListener x;synchronized(this){if(c)return;c=true;x=l;} if(x!=null)x.onCancel();} public void setOnCancelListener(OnCancelListener x){synchronized(this){l=x;if(!c||x==null)return;} x.onCancel();} }
+=== android.os.ParcelFileDescriptor
+public class ParcelFileDescriptor implements Closeable { public static final int MODE_READ_ONLY=1; public static int parseMode(String s){return 1;} public static ParcelFileDescriptor open(File f,int m) throws FileNotFoundException{return new ParcelFileDescriptor();} public long getStatSize(){return 0;} public FileDescriptor getFileDescriptor(){return null;} public void close(){} }
+=== android.print.PageRange
+public class PageRange { public static final PageRange ALL_PAGES=null; }
+=== android.print.PrintAttributes
+public class PrintAttributes {}
+=== android.print.PrintDocumentInfo
+public class PrintDocumentInfo { public static final int CONTENT_TYPE_DOCUMENT=0; public static class Builder{public Builder(String n){} public Builder setContentType(int i){return this;} public PrintDocumentInfo build(){return null;}} }
+=== android.print.PrintDocumentAdapter
+public abstract class PrintDocumentAdapter { public static class LayoutResultCallback{public void onLayoutCancelled(){} public void onLayoutFinished(PrintDocumentInfo i,boolean b){}} public static class WriteResultCallback{public void onWriteFinished(PageRange[] p){} public void onWriteFailed(CharSequence c){}} public abstract void onLayout(PrintAttributes a,PrintAttributes b,CancellationSignal c,LayoutResultCallback d,Bundle e); public abstract void onWrite(PageRange[] p,ParcelFileDescriptor f,CancellationSignal c,WriteResultCallback d); }
+=== android.print.PrintManager
+public class PrintManager { public void print(String s,PrintDocumentAdapter a,PrintAttributes b){} }
+=== android.provider.DocumentsContract
+public class DocumentsContract { public static boolean deleteDocument(ContentResolver c,Uri u){ContentResolver.log.add("delete "+u);return true;} }
+=== android.provider.MediaStore
+public class MediaStore { public static final String ACTION_IMAGE_CAPTURE="i",EXTRA_OUTPUT="o"; }
+=== android.provider.OpenableColumns
+public class OpenableColumns { public static final String DISPLAY_NAME="n",SIZE="s"; }
+=== android.speech.tts.TextToSpeech
+public class TextToSpeech { public static boolean noEngine; public static final int SUCCESS=0,ERROR=-1,LANG_MISSING_DATA=-1,LANG_NOT_SUPPORTED=-2,QUEUE_FLUSH=0; public static class Engine{public static final String KEY_FEATURE_NOT_INSTALLED="x";} public interface OnInitListener{void onInit(int s);} 
+ public TextToSpeech(Context c,OnInitListener l){ if(noEngine) l.onInit(ERROR); else new Thread(()->l.onInit(SUCCESS)).start(); } public int setLanguage(Locale l){return 0;} public Voice getVoice(){return null;} public Set<Voice> getVoices(){return new HashSet<>();} public int setVoice(Voice v){return 0;} public void shutdown(){} public int stop(){return 0;} public int setSpeechRate(float f){return 0;} public int speak(CharSequence s,int q,Bundle b,String id){return 0;} public int setOnUtteranceProgressListener(UtteranceProgressListener l){return 0;} }
+=== android.speech.tts.UtteranceProgressListener
+public abstract class UtteranceProgressListener { public abstract void onStart(String s); public abstract void onDone(String s); public abstract void onError(String s); }
+=== android.speech.tts.Voice
+public class Voice { public boolean isNetworkConnectionRequired(){return false;} public Locale getLocale(){return null;} public Set<String> getFeatures(){return null;} }
+=== android.util.Base64
+public class Base64 { public static final int DEFAULT=0; public static byte[] decode(String s,int f){return java.util.Base64.getDecoder().decode(s);} }
+=== android.view.View
+public class View { public static final int SYSTEM_UI_FLAG_IMMERSIVE_STICKY=1,SYSTEM_UI_FLAG_FULLSCREEN=1,SYSTEM_UI_FLAG_HIDE_NAVIGATION=1,SYSTEM_UI_FLAG_LAYOUT_STABLE=1,SYSTEM_UI_FLAG_LIGHT_STATUS_BAR=1,SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR=1; public void setSystemUiVisibility(int i){} public ViewParent getParent(){return null;} public void setBackgroundColor(int c){} }
+=== android.view.ViewParent
+public interface ViewParent {}
+=== android.view.ViewGroup
+public class ViewGroup extends View implements ViewParent { public void removeView(View v){} }
+=== android.view.Window
+public class Window { View v=new View(); public View getDecorView(){return v;} public WindowManager.LayoutParams getAttributes(){return new WindowManager.LayoutParams();} public void setAttributes(WindowManager.LayoutParams p){} public void addFlags(int i){} public void clearFlags(int i){} public void setStatusBarColor(int i){} public void setNavigationBarColor(int i){} }
+=== android.view.WindowManager
+public interface WindowManager { class LayoutParams{ public static final int LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES=1,LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT=0,FLAG_KEEP_SCREEN_ON=128; public int layoutInDisplayCutoutMode; } }
+=== android.webkit.JavascriptInterface
+@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) public @interface JavascriptInterface {}
+=== android.webkit.RenderProcessGoneDetail
+public class RenderProcessGoneDetail {}
+=== android.webkit.ValueCallback
+public interface ValueCallback<T>{ void onReceiveValue(T t); }
+=== android.webkit.WebChromeClient
+public class WebChromeClient { public static class FileChooserParams{ public static final int MODE_OPEN_MULTIPLE=1; public String[] getAcceptTypes(){return null;} public boolean isCaptureEnabled(){return false;} public int getMode(){return 0;} } public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> c,FileChooserParams p){return false;} }
+=== android.webkit.WebResourceRequest
+public interface WebResourceRequest { Uri getUrl(); }
+=== android.webkit.WebResourceResponse
+public class WebResourceResponse { public int code; public WebResourceResponse(String a,String b,int c,String d,Map<String,String> h,InputStream i){code=c;} }
+=== android.webkit.WebSettings
+public class WebSettings { public void setJavaScriptEnabled(boolean b){} public void setDomStorageEnabled(boolean b){} public void setAllowFileAccess(boolean b){} public void setAllowContentAccess(boolean b){} public void setBuiltInZoomControls(boolean b){} public void setSupportZoom(boolean b){} public void setTextZoom(int b){} }
+=== android.webkit.WebViewClient
+public class WebViewClient { public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){return null;} public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return false;} public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){return false;} public void onPageFinished(WebView v,String u){} }
+=== android.webkit.WebView
+public class WebView extends ViewGroup { public static List<String> js=Collections.synchronizedList(new ArrayList<>()); public static WebViewClient client; public static Object bridge; public WebView(Context c){} public WebSettings getSettings(){return new WebSettings();} public void addJavascriptInterface(Object o,String n){bridge=o;} public void setWebViewClient(WebViewClient c){client=c;} public void setWebChromeClient(WebChromeClient c){} public void loadUrl(String u){} public void destroy(){} public void evaluateJavascript(String s,ValueCallback<String> c){js.add(s);} }
+=== android.widget.Toast
+public class Toast { public static final int LENGTH_LONG=1; public static List<String> shown=Collections.synchronizedList(new ArrayList<>()); String t; public static Toast makeText(Context c,CharSequence s,int l){Toast x=new Toast();x.t=""+s;return x;} public void show(){shown.add(t);} }
+=== org.json.JSONException
+public class JSONException extends Exception { public JSONException(String s){super(s);} }
+=== org.json.JSONArray
+public class JSONArray { List<Object> l=new ArrayList<>(); public JSONArray(){} public JSONArray(String s) throws JSONException{ Object o=new JSONObject.P(s).all(); if(!(o instanceof JSONArray)) throw new JSONException("no array"); l=((JSONArray)o).l;} public int length(){return l.size();} public String getString(int i){return ""+l.get(i);} public JSONArray put(Object o){l.add(o);return this;} public String toString(){StringBuilder b=new StringBuilder("[");for(Object o:l){if(b.length()>1)b.append(",");b.append(JSONObject.w(o));}return b+"]";} }
+=== org.json.JSONObject
+public class JSONObject { Map<String,Object> m=new LinkedHashMap<>(); public JSONObject(){} public JSONObject(String s) throws JSONException{Object o=new P(s).all(); if(!(o instanceof JSONObject)) throw new JSONException("no obj"); m=((JSONObject)o).m;} public JSONObject put(String k,Object v) throws JSONException{m.put(k,v);return this;} public boolean has(String k){return m.containsKey(k);} public String optString(String k){return optString(k,"");} public String optString(String k,String d){return m.containsKey(k)?""+m.get(k):d;} public long optLong(String k,long d){Object o=m.get(k);return o instanceof Number?((Number)o).longValue():d;} public String getString(String k) throws JSONException{if(!has(k))throw new JSONException(k);return ""+m.get(k);} public JSONArray getJSONArray(String k) throws JSONException{if(!(m.get(k) instanceof JSONArray))throw new JSONException(k);return (JSONArray)m.get(k);}
+ static String w(Object o){return o instanceof String?quote((String)o):""+o;} public static String quote(String s){return "\""+s.replace("\\","\\\\").replace("\"","\\\"").replace("\n","\\n")+"\"";} public String toString(){StringBuilder b=new StringBuilder("{");m.forEach((k,v)->{if(b.length()>1)b.append(",");b.append(quote(k)).append(":").append(w(v));});return b+"}";}
+ static class P{String s;int i;P(String s){this.s=s;} char c() throws JSONException{while(i<s.length()&&s.charAt(i)<=' ')i++;if(i>=s.length())throw new JSONException("fin");return s.charAt(i);} Object all() throws JSONException{return v();}
+ Object v() throws JSONException{char c=c();if(c=='{'){JSONObject o=new JSONObject();i++;if(c()=='}'){i++;return o;}while(true){String k=(String)v();if(c()!=':')throw new JSONException(":");i++;o.put(k,v());char d=c();i++;if(d=='}')return o;if(d!=',')throw new JSONException(",");}}
+ if(c=='['){JSONArray o=new JSONArray();i++;if(c()==']'){i++;return o;}while(true){o.put(v());char d=c();i++;if(d==']')return o;if(d!=',')throw new JSONException(",");}}
+ if(c=='"'){StringBuilder b=new StringBuilder();i++;while(true){if(i>=s.length())throw new JSONException("str");char d=s.charAt(i++);if(d=='"')return b.toString();if(d=='\\'){d=s.charAt(i++);b.append(d=='n'?'\n':d);}else b.append(d);}}
+ int j=i;while(i<s.length()&&",]}".indexOf(s.charAt(i))<0)i++;String t=s.substring(j,i).trim();if(t.equals("true")||t.equals("false"))return Boolean.valueOf(t);if(t.equals("null"))return "null";try{return Long.valueOf(t);}catch(Exception e){try{return Double.valueOf(t);}catch(Exception f){throw new JSONException(t);}}} } }
+=== com.google.mlkit.vision.common.InputImage
+public class InputImage { public static InputImage fromBitmap(Bitmap b,int r){return null;} }
+=== com.google.mlkit.vision.text.Text
+public class Text { public String getText(){return "";} public List<TextBlock> getTextBlocks(){return null;} public static class TextBlock{public List<Line> getLines(){return null;}} public static class Line{public Rect getBoundingBox(){return null;} public String getText(){return "";}} }
+=== com.google.mlkit.vision.text.TextRecognizer
+public class TextRecognizer { public void close(){} public Task process(com.google.mlkit.vision.common.InputImage i){return null;} public static class Task{ public Task addOnSuccessListener(java.util.function.Consumer<Text> c){return this;} public Task addOnFailureListener(java.util.function.Consumer<Exception> c){return this;} } }
+=== com.google.mlkit.vision.text.TextRecognition
+public class TextRecognition { public static TextRecognizer getClient(Object o){return null;} }
+=== com.google.mlkit.vision.text.latin.TextRecognizerOptions
+public class TextRecognizerOptions { public static final Object DEFAULT_OPTIONS=null; }
+=== co.hernan.lectorpdf.BuildConfig
+public class BuildConfig { public static final String VERSION_NAME="2.3"; }

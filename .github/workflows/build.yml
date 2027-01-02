@@ -26,9 +26,12 @@ jobs:
           node pruebas/operaciones.mjs /tmp/pdf
           /tmp/v/bin/python pruebas/app.py /tmp/pdf
           /tmp/v/bin/python pruebas/regresion.py /tmp/pdf
+          sh pruebas/java/probar.sh
 
   build:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.apk.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -57,6 +60,7 @@ jobs:
           gradle :app:assembleRelease --no-daemon
           rm -f "$RUNNER_TEMP/llave.p12"
       - name: Revisar la APK
+        id: apk
         run: |
           cp app/build/outputs/apk/release/app-release.apk LectorPDF.apk
           T=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
@@ -65,6 +69,7 @@ jobs:
           if grep -q "android.permission.INTERNET" /tmp/apk.txt; then echo "La APK pide internet"; exit 1; fi
           if grep -q "application-debuggable" /tmp/apk.txt; then echo "La APK es depurable"; exit 1; fi
           "$T/apksigner" verify --print-certs LectorPDF.apk | grep -E "DN|SHA-256"
+          echo "version=$(sed -n "s/^package.*versionName='\([0-9.]*\)'.*/\1/p" /tmp/apk.txt)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: LectorPDF
@@ -79,8 +84,9 @@ jobs:
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
+      V: ${{ needs.build.outputs.version }}
     steps:
       - name: Publicar en Releases
         run: |
           gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n LectorPDF
-          gh release create "v2.3-build$GITHUB_RUN_NUMBER" LectorPDF.apk -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Lector PDF 2.3 (build $GITHUB_RUN_NUMBER)" --notes "Descarga LectorPDF.apk e instálala encima de la anterior."
+          gh release create "v$V-build$GITHUB_RUN_NUMBER" LectorPDF.apk -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Lector PDF $V (build $GITHUB_RUN_NUMBER)" --notes "Descarga LectorPDF.apk e instálala encima de la anterior."

@@ -10,10 +10,20 @@ async function loadThumbs(){
   for(const[id,u]of await idb.all("thumbs")){if(shelf[id]&&!shelf[id].lock)shelf[id].thumb=u;else idb.del("thumbs",id)}
   shelfSave();
 }
-function shelfPut(id,data){const{thumb,...x}=data;shelf[id]=Object.assign({page:1,marks:[],notes:{}},shelf[id],x,{t:Date.now()});if(thumb!==undefined)setThumb(id,thumb);shelfSave()}
+function shelfPut(id,data){const{thumb,...x}=data;shelf[id]=Object.assign({page:1,marks:[],notes:{}},shelf[id],x,{t:Math.max(Date.now(),...Object.values(shelf).map(d=>(d.t||0)+1).filter(t=>t<Date.now()+6e4))});if(thumb!==undefined)setThumb(id,thumb);shelfSave()}
 /* La última «Página como imagen» es una copia sin contraseña: no se queda guardada */
-function dropShot(){const i=store.get("lastimg","");if(i)host.forget(i);store.set("lastimg","")}
-function shelfDrop(id){host.forget(id);dropShot();idb.del("thumbs",id);idb.del("drafts","edit:"+id);idb.del("drafts","org:"+id);delete shelf[id];shelfSave()}
+const loose=()=>[].concat(store.get("lastimg",[])||[]).filter(Boolean);
+function dropShot(){loose().forEach(i=>host.forget(i));store.set("lastimg",[])}
+function looseFile(id){store.set("lastimg",[...loose(),id]);store.set("lastimgt",Date.now())}
+function wipeDoc(id){host.forget(id);idb.del("thumbs",id);PER.forEach(k=>dropDraft(k+":"+id))}
+function shelfDrop(id){dropShot();wipeDoc(id);delete shelf[id];shelfSave()}
+/* Quita del estante, con unos segundos para arrepentirse: el archivo se borra de verdad después */
+let gone=null;
+function shelfRemove(ids){
+  flushGone();const old=ids.filter(i=>shelf[i]).map(i=>[i,shelf[i]]);if(!old.length)return;old.forEach(([i])=>delete shelf[i]);shelfSave();drawHome(true);
+  gone={old,t:setTimeout(flushGone,7500)};toast(old.length===1?"Quitado del estante":old.length+" documentos quitados",7000,["Deshacer",()=>{if(!gone||gone.old!==old)return;clearTimeout(gone.t);gone=null;old.forEach(([i,d])=>shelf[i]=d);shelfSave();drawHome(true)}]);
+}
+function flushGone(){if(!gone)return;const g=gone;gone=null;clearTimeout(g.t);dropShot();g.old.forEach(([i])=>{if(!shelf[i])wipeDoc(i)})}
 const noCover=d=>icon(d.lock?"lock":"file");
 const paper=d=>h("span",{class:"paper"+(d.thumb?"":" none")},d.thumb?h("img",{src:d.thumb,alt:""}):noCover(d));
 const kb=n=>n>1048576?(n/1048576).toFixed(1).replace(".",",")+" MB":Math.max(1,Math.round((n||0)/1024))+" KB";
@@ -84,22 +94,49 @@ function drawRail(items){
   rail.append(...cov);desk.replaceChildren(rail,cap);
   if(rail.clientWidth){const k=items.findIndex(x=>x[0]===railPos);if(k>0&&screen()==="home"&&drawRail.keep)rail.scrollLeft=pos(k);step()}else pick(0);
 }
+/* «Ayer», «Hace 3 días»… */
+const dayOf=t=>{const a=new Date(t),b=new Date();a.setHours(0,0,0,0);b.setHours(0,0,0,0);return Math.round((b-a)/864e5)};
+const when=t=>{const d=dayOf(t);return d<=0?"Hoy":d===1?"Ayer":d<7?`Hace ${d} días`:new Date(t).toLocaleDateString("es-CO",{day:"numeric",month:"short",...(d>300?{year:"numeric"}:{})})};
+const groupOf=t=>{const d=dayOf(t);return d<=0?"Hoy":d===1?"Ayer":d<7?"Esta semana":d<31?"Este mes":"Antes"};
+const tagOf=n=>{const m=baseName(n).match(/\(([^()]{3,24})\)$/);return m?m[1]:""};
+const SORTS=[["t","Más reciente"],["n","Nombre"],["s","Tamaño"]];
+const sortDocs=l=>{const k=store.get("sort","t");return k==="n"?[...l].sort((a,b)=>title(a[1].name).localeCompare(title(b[1].name),"es",{numeric:true})):k==="s"?[...l].sort((a,b)=>b[1].size-a[1].size):l};
+/* Elegir varios documentos a la vez */
+let many=null;
+function setMany(id){many=new Set(id?[id]:[]);drawHome(true)}
+function endMany(){many=null;drawHome(true)}
+function manyBar(){
+  const n=many.size,ids=()=>[...many].filter(i=>shelf[i]),b=[ibtn("share","Compartir",()=>{const l=ids();if(AN&&AN.shareMany&&l.length>1)AN.shareMany(JSON.stringify(l));else l.forEach(i=>host.share(i));endMany()}),ibtn("merge","Unir",()=>{const l=ids().map(id=>({id,name:shelf[id].name}));endMany();mergeFiles(l)}),
+    ibtn("trash","Quitar",async()=>{const l=ids(),m=l.filter(i=>shelf[i].made).length;if(await ask(l.length===1?"Quitar del estante":`Quitar ${l.length} documentos`,(m?"Los que creaste en la app y no guardaste en el teléfono se perderán. ":"")+"Se borran también sus marcas y notas. Los archivos originales del teléfono no se tocan.","Quitar","bad")){endMany();shelfRemove(l)}})];
+  b.forEach((x,i)=>x.disabled=i===1?n<2:!n);return[...b,ibtn("x","Cancelar",endMany)];
+}
+/* Fotos o PDF por unir que quedaron para otro día */
+function halfRows(){
+  const o=[],c=halves.get("creator"),m=halves.get("merge"),row=(ic,t,fn)=>h("button",{class:"half",on:{click:fn}},icon(ic),h("span",null,h("b",null,t),h("small",null,"Toca para seguir")));
+  if(c&&c.length)o.push(row("images",c.length===1?"1 foto sin convertir en PDF":c.length+" fotos sin convertir en PDF",async()=>{const d=await idb.get("drafts","creator");if(d&&!C)resumeCreator(d)}));
+  if(m&&m.length)o.push(row("merge","PDF sin terminar de unir",async()=>{const d=await idb.get("drafts","merge");if(d&&!O)resumeMerge(d)}));return o;
+}
 function drawHome(keep){
+  findHalves().then(v=>{if(v&&screen()==="home")drawHome(true)});
   const all=Object.entries(shelf).sort((a,b)=>b[1].t-a[1].t),desk=$("#desk");drawRail.keep=keep===true;
-  document.querySelector(".wall").style.display=all.length?"":"none";
+  const half=halfRows();document.querySelector(".wall").style.display=all.length>1||half.length||many?"":"none";if(many)for(const i of many)if(!shelf[i])many.delete(i);
   if(!(keep instanceof Event)||!desk.childElementCount){
     desk.className=all.length?"":"blank";
     if(all.length)drawRail(all.slice(0,8));
     else{desk.replaceChildren(h("div",{class:"empty"},h("div",{class:"paper t3"},h("h1",null,"Abre tu primer PDF"),h("p",null,"Quedará aquí con su portada, listo para seguir donde ibas.")),
       h("p",null,"También puedes abrirlos desde WhatsApp, Gmail o tus archivos con «Abrir con… Lector PDF». La app no tiene acceso a internet.")));wash(PAIRS[0])}
   }
+  $("#home").classList.toggle("many",!!many);if(!!many!==!!drawHome.many||many){$("#quick").replaceChildren();if(many)$("#quick").append(...manyBar())}drawHome.many=!!many;
   if(!$("#quick").childElementCount)$("#quick").replaceChildren(ibtn("open","Abrir PDF",pickPdf),ibtn("images","Imágenes a PDF",()=>startCreator(false)),ibtn("scan","Escanear",()=>startCreator(true)),ibtn("merge","Unir PDF",startMerge));
   document.querySelectorAll(".shelfbar .tab").forEach(b=>{b.classList.toggle("on",b.dataset.tab===shelfTab);b.setAttribute("aria-pressed",b.dataset.tab===shelfTab)});
-  const f=norm($("#filter").value.trim()),list=all.filter(([,d])=>(shelfTab==="all"||d.fav)&&(!f||norm(title(d.name)).includes(f)));
+  const f=norm($("#filter").value.trim()),list=sortDocs(all.filter(([,d])=>(shelfTab==="all"||d.fav)&&(!f||norm(title(d.name)).includes(f)))),groups=!f&&store.get("sort","t")==="t"&&list.length>15;$("#sort").style.display=all.length>3?"":"none";let last="";
   $("#filter").style.visibility=all.length>3||f?"":"hidden";
-  $("#shelf").replaceChildren(...(list.length?list.map(([id,d])=>{const el=h("div",{class:"book"},h("button",{class:"open",on:{click:()=>openFrom(el,id,d)}},paper(d),h("span",{class:"tx"},h("span",{class:"nm"},title(d.name)),h("span",{class:"ft"},d.fav&&icon("star"),(d.pages?d.pages+(d.pages===1?" página":" páginas"):kb(d.size))))),
-    h("button",{class:"ib","aria-label":"Opciones de "+title(d.name),on:{click:()=>bookMenu(id)}},icon("more")));return el}):
-    [h("p",{class:"none-msg"},f?"Ningún documento con ese nombre.":"Marca un documento como favorito desde sus opciones y aparecerá aquí.")]));
+  $("#shelf").replaceChildren(...half,...(list.length?list.flatMap(([id,d])=>{
+    const on=many&&many.has(id),tag=tagOf(d.name),g=groups&&groupOf(d.t)!==last?h("h2",{class:"grp"},last=groupOf(d.t)):null;
+    const info=[store.get("sort","t")==="s"?kb(d.size):when(d.t),d.read&&d.pages>1&&d.page>1?`pág. ${d.page} de ${d.pages}`:d.pages?d.pages+(d.pages===1?" página":" páginas"):kb(d.size)].join(" · ");
+    const el=h("div",{class:"book"+(on?" on":"")},h("button",{class:"open",on:{click:()=>{if(many){on?many.delete(id):many.add(id);drawHome(true)}else openFrom(el,id,d)}}},paper(d),h("span",{class:"tx"},h("span",{class:"nm"},title(d.name)),h("span",{class:"ft"},d.fav&&icon("star"),h("span",null,info),tag&&h("em",null,tag),halves.has(id)&&h("em",{class:"wait"},"a medias")))),
+      many?h("span",{class:"tick","aria-hidden":"true"},on&&icon("check")):h("button",{class:"ib","aria-label":"Opciones de "+title(d.name),on:{click:()=>bookMenu(id)}},icon("more")));if(many)el.firstChild.setAttribute("aria-pressed",!!on);return g?[g,el]:[el]}):
+    [h("p",{class:"none-msg"},f?shelfTab==="fav"&&all.some(([,d])=>norm(title(d.name)).includes(f))?"Ese documento no está en favoritos. Búscalo en Recientes.":"Ningún documento con ese nombre.":"Marca un documento como favorito desde sus opciones y aparecerá aquí.")]));
 }
 const norm=s=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
 function bookMenu(id){
@@ -107,7 +144,9 @@ function bookMenu(id){
   menu(title(d.name),[["star",d.fav?"Quitar de favoritos":"Añadir a favoritos",()=>{d.fav=!d.fav;shelfSave();drawHome(true)}],
     ["pen","Cambiar nombre",async()=>{const n=await askText("Cambiar nombre","Cambia el nombre dentro de la app; el archivo original del teléfono queda igual.",baseName(d.name),"Guardar","text",v=>v.trim()?"":"Escribe un nombre");if(n&&n.trim()){d.name=cleanName(baseName(n.trim())+".pdf");if(AN)AN.rename(id,d.name);shelfSave();drawHome(true)}}],
     ["share","Compartir",()=>host.share(id)],["save","Guardar en el teléfono",()=>host.saveAs(id)],
-    ["trash","Quitar del estante",async()=>{if(await ask("Quitar del estante",d.made?"Este PDF lo creaste en la app. Si no lo guardaste en el teléfono, se perderá.":"Se borran también sus marcas y notas. El archivo original del teléfono no se toca.","Quitar","bad")){shelfDrop(id);drawHome(true)}},null,"bad"]]);
+    AN&&AN.keep&&id.startsWith("u")&&!d.kept&&["file","Conservar una copia en la app",()=>{toast("Copiando…",6000);AN.keep(id)},"Así abre aunque borres o muevas el original. Ocupa "+kb(d.size)],
+    Object.keys(shelf).length>1&&["check","Elegir varios",()=>setMany(id),"Para compartir, unir o quitar"],
+    ["trash","Quitar del estante",async()=>{if(await ask("Quitar del estante",d.made?"Este PDF lo creaste en la app. Si no lo guardaste en el teléfono, se perderá.":"Se borran también sus marcas y notas. El archivo original del teléfono no se toca.","Quitar","bad"))shelfRemove([id])},null,"bad"]]);
 }
 async function pickPdf(){
   if(AN){AN.pick();return}
@@ -116,4 +155,6 @@ async function pickPdf(){
 }
 document.querySelectorAll(".shelfbar .tab").forEach(b=>b.onclick=()=>{shelfTab=b.dataset.tab;drawHome()});
 $("#filter").oninput=drawHome;
-function goHome(){closeReader();$("#msg").classList.remove("show");show("home");drawHome();bars()}
+$("#sort").onclick=()=>menu("Ordenar por",SORTS.map(([k,l])=>[store.get("sort","t")===k?"check":"sort",l,()=>{store.set("sort",k);drawHome(true)}]));
+window.onKept=(id,ok)=>{if(ok&&shelf[id]){shelf[id].kept=1;shelfSave()}toast(ok?"La app guarda su propia copia":"No se pudo copiar. Revisa el espacio o la conexión.",3500)};
+function goHome(){closeReader();$("#filter").value="";$("#msg").classList.remove("show");show("home");drawHome();bars()}

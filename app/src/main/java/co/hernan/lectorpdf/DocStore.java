@@ -23,11 +23,6 @@ import java.security.MessageDigest;
 final class DocStore {
     static final class NotPdf extends IOException { }
 
-    private volatile CancellationSignal incoming;
-
-    /** Deja de recibir el archivo que está llegando de otra app o de la nube. */
-    void cancelIncoming() { CancellationSignal c = incoming; if (c != null) c.cancel(); }
-
     private final Context ctx;
     private final SharedPreferences prefs;
     private final File dir;
@@ -47,8 +42,9 @@ final class DocStore {
         return s.toString();
     }
 
-    /** Archivo elegido con el selector: se recuerda el permiso si el teléfono lo deja; si no, se copia. */
-    String register(Uri uri, String name, boolean persistable) throws Exception {
+    /** Archivo elegido con el selector: se recuerda el permiso si el teléfono lo deja; si no, se copia.
+     *  Cada petición trae su propia señal: cancelar una no afecta a las demás. */
+    String register(Uri uri, String name, boolean persistable, CancellationSignal stop) throws Exception {
         if (persistable) {
             try {
                 ctx.getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -58,10 +54,9 @@ final class DocStore {
                 return id;
             } catch (SecurityException ignored) { }
         }
-        File tmp = File.createTempFile("in", ".tmp", dir);
+        File tmp = temp();
         MessageDigest md = MessageDigest.getInstance("SHA-1");
-        CancellationSignal stop = new CancellationSignal();
-        incoming = stop;
+        stop.throwIfCanceled();
         try (AssetFileDescriptor fd = ctx.getContentResolver().openAssetFileDescriptor(uri, "r", stop);
              InputStream in = fd == null ? null : fd.createInputStream(); OutputStream out = new FileOutputStream(tmp)) {
             if (in == null) throw new FileNotFoundException();
@@ -81,14 +76,16 @@ final class DocStore {
         } catch (Exception e) {
             tmp.delete();
             throw e;
-        } finally { incoming = null; }
+        }
+        if (stop.isCanceled()) tmp.delete();
         stop.throwIfCanceled();
         return adopt(tmp, "c" + hex(md.digest()), name);
     }
 
     String adopt(File tmp, String id, String name) throws IOException {
         File f = file(id);
-        if (f.exists()) tmp.delete();
+        // Mismo id es mismo contenido, salvo que la copia anterior haya quedado cortada o vacía
+        if (f.exists() && f.length() == tmp.length()) tmp.delete();
         else if (!tmp.renameTo(f)) { tmp.delete(); throw new IOException("rename"); }
         // Si ya estaba, conserva el nombre que le puso el usuario
         JSONObject old = get(id);
@@ -154,6 +151,16 @@ final class DocStore {
     /** Hay ficha y el archivo de verdad se puede leer: un enlace a algo movido o borrado no cuenta. */
     boolean readable(String id) {
         try (InputStream in = open(id)) { return in.read() >= 0; } catch (Exception e) { return false; }
+    }
+
+    /** Cambia el enlace a un archivo del teléfono por una copia propia, que no depende de que el original siga ahí. */
+    void keep(String id) throws IOException {
+        if (!external(id)) return;
+        File t = temp();
+        try (InputStream in = open(id); OutputStream o = new FileOutputStream(t)) { Backup.copy(in, o); }
+        catch (IOException | RuntimeException e) { t.delete(); throw e instanceof IOException ? (IOException) e : new IOException(e); }
+        if (t.length() == 0) { t.delete(); throw new IOException("vacío"); }
+        adopt(t, id, name(id));
     }
 
     boolean known(String id) { return get(id) != null; }

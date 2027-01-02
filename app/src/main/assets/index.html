@@ -17,6 +17,7 @@
     <div class="shelfbar">
       <button class="tab" data-tab="all">Recientes</button>
       <button class="tab" data-tab="fav">Favoritos</button>
+      <button class="ib" id="sort" aria-label="Ordenar"></button>
       <input id="filter" type="search" placeholder="Filtrar" aria-label="Filtrar documentos por nombre">
     </div>
     <div id="shelf"></div>
@@ -52,11 +53,21 @@
     <button class="ib" id="sstop" aria-label="Detener lectura"></button>
   </div>
   <footer class="bot" id="rbot"></footer>
+  <div id="dim" aria-hidden="true"></div>
+  <div id="fill" role="status"></div>
+  <div id="pick" role="toolbar" aria-label="Texto elegido"></div>
+  <div id="knob" aria-hidden="true"></div>
   <footer class="bot2" id="ebot"><div id="eopts"></div><div id="etools"></div></footer>
 </section>
 
+<section id="plain" class="screen">
+  <header class="top"><button class="ib" id="pback" aria-label="Volver a la hoja"></button><h2 class="title" id="pname"></h2></header>
+  <div class="scroll"><div id="ptext"></div></div>
+  <footer class="acts" id="pacts"></footer>
+</section>
+
 <section id="creator" class="screen">
-  <header class="top"><button class="ib" id="cback" aria-label="Volver"></button><h2 class="title">PDF con imágenes</h2><button class="b pri" id="cmake">Crear PDF</button></header>
+  <header class="top"><button class="ib" id="cback" aria-label="Volver"></button><h2 class="title" id="ctitle">PDF con imágenes</h2><button class="b pri" id="cmake">Crear PDF</button></header>
   <div class="scroll"><div id="cgrid" class="grid"></div><p class="tip" id="ctip"></p></div>
   <footer class="acts" id="cacts"></footer>
 </section>
@@ -81,9 +92,13 @@
 <script src="pdf.min.js"></script>
 <script src="pdfops.js"></script>
 <script src="core.js"></script>
+<script src="drafts.js"></script>
 <script src="home.js"></script>
 <script src="reader.js"></script>
 <script src="editor.js"></script>
+<script src="forms.js"></script>
+<script src="marks.js"></script>
+<script src="view.js"></script>
 <script src="creator.js"></script>
 <script src="organizer.js"></script>
 <script src="tools.js"></script>
